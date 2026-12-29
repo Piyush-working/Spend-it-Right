@@ -12,13 +12,16 @@ import {
 import {
   answerFollowupFallback,
   buildCampaignPlan,
+  computePortfolioFrontier,
   getBacktestForBudget,
+  getCreatorHistory,
   getEngineSnapshot,
   parseIntentHeuristic,
   resetToBenchmarkDataset,
   setLlmBenchmarkResult,
   trainFromCustomCsvBatch,
 } from './server/ml/engine.js';
+import { fetchYouTubePostsAsCsv } from './server/data/youtube.js';
 import { buildReportPdfBuffer } from './server/pdf/reportPdf.js';
 
 dotenv.config();
@@ -144,7 +147,33 @@ app.post('/api/plan/followup', async (req, res) => {
   }
 });
 
-// 4b. Dynamic same-budget backtest across held-out test posts
+// 4b. Portfolio strategy frontier (Conservative / Balanced / Growth / Most-Followed at exact same budget)
+app.post('/api/plan/frontier', (req, res) => {
+  try {
+    const intent = req.body?.intent as CampaignIntent | undefined;
+    if (!intent || typeof intent.budgetInr !== 'number') {
+      return res.status(400).json({ error: 'Missing valid campaign intent.' });
+    }
+    res.json({ points: computePortfolioFrontier(intent) });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to compute frontier.' });
+  }
+});
+
+// 4c. Anonymized pre-cutoff post history for a single creator + forward 80% conformal band
+app.get('/api/creators/:creatorId/history', (req, res) => {
+  try {
+    const history = getCreatorHistory(String(req.params.creatorId || ''));
+    if (!history) {
+      return res.status(404).json({ error: 'Creator not found.' });
+    }
+    res.json({ history });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to load creator history.' });
+  }
+});
+
+// 4d. Dynamic same-budget backtest across held-out test posts
 app.get('/api/validation/backtest', (req, res) => {
   try {
     const rawBudget = Number(req.query?.budget || 1000000);
@@ -209,6 +238,44 @@ app.post('/api/data/upload-csv', (req, res) => {
   }
 });
 
+// 6b. Pull real dated public posts via YouTube Data API v3 (anonymized immediately) & retrain live
+app.post('/api/data/fetch-youtube', async (req, res) => {
+  try {
+    if (!process.env.YOUTUBE_API_KEY) {
+      return res.status(503).json({
+        error: 'YOUTUBE_API_KEY is not configured on the server.',
+      });
+    }
+    const mode = req.body?.mode === 'merge' ? 'merge' : 'replace';
+    const rawQueries = Array.isArray(req.body?.queries)
+      ? req.body.queries.map((q: unknown) => String(q || '').trim()).filter(Boolean)
+      : String(req.body?.queries || '')
+          .split(',')
+          .map((q) => q.trim())
+          .filter(Boolean);
+    const regionCode = String(req.body?.regionCode || 'IN').toUpperCase();
+    const maxChannels = Number(req.body?.maxChannels || 12);
+    const videosPerChannel = Number(req.body?.videosPerChannel || 12);
+
+    const fetched = await fetchYouTubePostsAsCsv({
+      queries: rawQueries,
+      regionCode,
+      maxChannels,
+      videosPerChannel,
+      mode,
+    });
+    const snapshot = trainFromCustomCsvBatch([fetched.file], mode);
+    res.json({
+      snapshot,
+      channelsFetched: fetched.channelsFetched,
+      videosFetched: fetched.videosFetched,
+      regionCode: fetched.regionCode,
+    });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to fetch YouTube data.' });
+  }
+});
+
 // 7. Reset to default benchmark dataset
 app.post('/api/data/reset', (_req, res) => {
   try {
@@ -267,13 +334,15 @@ app.get('/api/report/pdf', async (_req, res) => {
 // Static/Vite serving
 async function startServer() {
   const port = Number(process.env.PORT || 3000);
-  const distDir = path.resolve(__dirname, 'dist');
-  const isProd = process.env.NODE_ENV === 'production' && fs.existsSync(path.join(distDir, 'index.html'));
+  const bundledDistDir = fs.existsSync(path.join(__dirname, 'index.html'))
+    ? __dirname
+    : path.resolve(__dirname, 'dist');
+  const isProd = process.env.NODE_ENV === 'production' && fs.existsSync(path.join(bundledDistDir, 'index.html'));
 
   if (isProd) {
-    app.use(express.static(distDir));
+    app.use(express.static(bundledDistDir));
     app.get('*', (_req, res) => {
-      res.sendFile(path.join(distDir, 'index.html'));
+      res.sendFile(path.join(bundledDistDir, 'index.html'));
     });
   } else {
     const { createServer: createViteServer } = await import('vite');
@@ -285,7 +354,7 @@ async function startServer() {
   }
 
   app.listen(port, '0.0.0.0', () => {
-    console.log(`Spend It Right server listening on http://localhost:${port}`);
+    console.log(`Spend It Right server listening on http://localhost:${port} (${isProd ? 'production' : 'development'})`);
   });
 }
 

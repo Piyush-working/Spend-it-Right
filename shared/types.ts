@@ -135,6 +135,7 @@ export interface CampaignIntent {
   maxPostsPerCreator: number;
   excludedCreatorIds: string[];
   pinnedCreatorIds: string[];
+  manualPostCounts?: Record<string, number>;
   clarifyingQuestion?: {
     id: string;
     prompt: string;
@@ -476,9 +477,65 @@ export interface CsvUploadSummary {
   dateRange: { start: string; end: string };
 }
 
+export interface CreatorHistoryPoint {
+  postId: string;
+  postDate: string;
+  weekIndex: number;
+  topic: TopicId;
+  format: ContentFormat;
+  views: number;
+  likes: number;
+  comments: number;
+  engRatePct: number;
+  isSponsored: boolean;
+  durationSec: number;
+  commentDiversityRatio: number;
+  isOutlierSpike: boolean;
+}
+
+export interface CreatorHistoryResponse {
+  creatorId: string;
+  creatorLabel: string;
+  archetype: string;
+  primaryTopic: TopicId;
+  topicLabel: string;
+  recommendedFormat: ContentFormat;
+  followersSnapshot: number;
+  simulatedFeeInr: number;
+  usualMedianViews: number;
+  comparableFormatPosts: number;
+  predictedViewsLow: number;
+  predictedViewsPoint: number;
+  predictedViewsHigh: number;
+  liftVsUsualPct: number;
+  certaintyLabel: 'High' | 'Moderate' | 'Low';
+  auditStatus: AuditStatus;
+  auditFlags: string[];
+  cutoffDate: string;
+  posts: CreatorHistoryPoint[];
+}
+
+export interface FrontierPoint {
+  key: 'conservative' | 'balanced' | 'growth' | 'most_followed';
+  label: string;
+  allocatedInr: number;
+  reserveInr: number;
+  creatorCount: number;
+  totalPosts: number;
+  viewsLow: number;
+  viewsPoint: number;
+  viewsHigh: number;
+  engPoint: number;
+  costPer1kViews: number;
+  avgCertainty?: 'High' | 'Moderate' | 'Low';
+  verifiedFlagCount?: number;
+}
+
 export interface EngineSnapshot {
   datasetLabel: string;
   isCustomDataset: boolean;
+  aiConfigured?: boolean;
+  youtubeConfigured?: boolean;
   cutoffDate: string;
   trainEndDate: string;
   calEndDate: string;

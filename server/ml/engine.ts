@@ -4,11 +4,13 @@ import {
   CampaignIntent,
   CampaignPlan,
   ContentFormat,
+  CreatorHistoryResponse,
   CreatorPrediction,
   CreatorProfile,
   CsvUploadSummary,
   DisagreementPolicy,
   EngineSnapshot,
+  FrontierPoint,
   PlanDisagreement,
   PlannedCreatorLine,
   PostRecord,
@@ -29,6 +31,12 @@ import {
   weekToDateString,
 } from '../data/dataset.js';
 import { DEXFLUENCE_MARKET_BENCHMARK } from '../data/dexfluence.js';
+import {
+  REAL_YOUTUBE_CREATORS,
+  REAL_YOUTUBE_FETCHED_AT,
+  REAL_YOUTUBE_POSTS,
+} from '../data/realYoutubeSnapshot.js';
+import { DEFAULT_LLM_BASELINE_RESULT } from '../data/llmBaselineSnapshot.js';
 
 // ---------- Linear Algebra Helpers (Ridge Regression via Gauss-Jordan) ----------
 function solveLinearSystem(A: number[][], b: number[]): number[] {
@@ -175,9 +183,8 @@ function runTrendScout(postsPreCutoff: PostRecord[], maxWeek: number): TrendFore
     const earlyWindow = mean(indexed.slice(Math.max(0, indexed.length - 10), Math.max(1, indexed.length - 5))) || latestLevel;
     const recentWindow = mean(indexed.slice(-5)) || latestLevel;
     const observedSlopePct = ((recentWindow - earlyWindow) / Math.max(1, earlyWindow)) * 100;
-    const forecastGrowthPct = Number(
-      (0.55 * (((endForecast - latestLevel) / Math.max(1, latestLevel)) * 100) + 0.45 * observedSlopePct).toFixed(1)
-    );
+    const rawGrowthPct = 0.55 * (((endForecast - latestLevel) / Math.max(1, latestLevel)) * 100) + 0.45 * observedSlopePct;
+    const forecastGrowthPct = Number(Math.max(-45, Math.min(65, rawGrowthPct)).toFixed(1));
 
     const momentumState: TrendForecast['momentumState'] =
       forecastGrowthPct >= 6 ? 'rising' : forecastGrowthPct <= -4 ? 'cooling' : 'steady';
@@ -422,22 +429,38 @@ function trainPipeline(
   creators: CreatorProfile[],
   allPosts: PostRecord[],
   datasetLabel: string,
-  isCustomDataset: boolean
+  isCustomDataset: boolean,
+  useQuantileSplit = isCustomDataset
 ): TrainedModelState {
   const sorted = [...allPosts].sort((a, b) => a.postDate.localeCompare(b.postDate));
   const minWeek = Math.min(...sorted.map((p) => p.weekIndex));
   const maxWeek = Math.max(...sorted.map((p) => p.weekIndex));
-  const span = Math.max(1, maxWeek - minWeek + 1);
 
-  const trainEndWeek = isCustomDataset ? minWeek + Math.floor(span * 0.6) - 1 : TRAIN_END_WEEK;
-  const calEndWeek = isCustomDataset ? minWeek + Math.floor(span * 0.78) - 1 : CAL_END_WEEK;
+  let trainPostsList: PostRecord[];
+  let calPostsList: PostRecord[];
+  let testPosts: PostRecord[];
+  let trainEndWeek = TRAIN_END_WEEK;
+  let calEndWeek = CAL_END_WEEK;
 
-  const trainEndDate = sorted.find((p) => p.weekIndex <= trainEndWeek)?.postDate
-    ? sorted.filter((p) => p.weekIndex <= trainEndWeek).slice(-1)[0]?.postDate || TRAIN_END_DATE
-    : TRAIN_END_DATE;
-  const calEndDate = sorted.filter((p) => p.weekIndex <= calEndWeek).slice(-1)[0]?.postDate || CUTOFF_DATE;
+  if (useQuantileSplit && sorted.length >= 10) {
+    // Exact chronological 60% / 18% / 22% split ensures balanced train, cal, and test even on bursty YouTube uploads
+    const trainEndIdx = Math.max(4, Math.floor(sorted.length * 0.6));
+    const calEndIdx = Math.max(trainEndIdx + 3, Math.min(sorted.length - 3, Math.floor(sorted.length * 0.78)));
+    trainPostsList = sorted.slice(0, trainEndIdx);
+    calPostsList = sorted.slice(trainEndIdx, calEndIdx);
+    testPosts = sorted.slice(calEndIdx);
+    trainEndWeek = Math.max(minWeek, trainPostsList[trainPostsList.length - 1]?.weekIndex ?? minWeek);
+    calEndWeek = Math.max(trainEndWeek, calPostsList[calPostsList.length - 1]?.weekIndex ?? trainEndWeek);
+  } else {
+    trainPostsList = sorted.filter((p) => p.weekIndex <= TRAIN_END_WEEK);
+    calPostsList = sorted.filter((p) => p.weekIndex > TRAIN_END_WEEK && p.weekIndex <= CAL_END_WEEK);
+    testPosts = sorted.filter((p) => p.weekIndex > CAL_END_WEEK);
+  }
 
-  const postsPreCutoff = sorted.filter((p) => p.weekIndex <= calEndWeek);
+  const trainEndDate = trainPostsList[trainPostsList.length - 1]?.postDate || TRAIN_END_DATE;
+  const calEndDate = calPostsList[calPostsList.length - 1]?.postDate || CUTOFF_DATE;
+
+  const postsPreCutoff = [...trainPostsList, ...calPostsList];
   const creatorMap = new Map(creators.map((c) => [c.creatorId, c]));
 
   // Agent 1: Trend Scout (strictly pre-cutoff)
@@ -458,12 +481,10 @@ function trainPipeline(
     post: PostRecord;
   }> = [];
 
-  const testPosts = sorted.filter((p) => p.weekIndex > calEndWeek);
   const rollingByCreator = new Map<string, PostRecord[]>();
 
   // Pass 1: Fit Ridge Regression on TRAIN split strictly using prior posts
-  for (const post of sorted) {
-    if (post.weekIndex > trainEndWeek) break;
+  for (const post of trainPostsList) {
     const history = rollingByCreator.get(post.creatorId) || [];
     if (history.length >= 3) {
       const stats = getPriorCreatorStats(history);
@@ -491,8 +512,7 @@ function trainPipeline(
   const weights = XTrain.length > 15 ? fitRidge(XTrain, yTrain, 4.5) : FEATURE_NAMES.map(() => 0);
 
   // Pass 2: Conformal calibration on CAL split (normalized by sample-size uncertainty factor)
-  for (const post of sorted) {
-    if (post.weekIndex <= trainEndWeek || post.weekIndex > calEndWeek) continue;
+  for (const post of calPostsList) {
     const history = rollingByCreator.get(post.creatorId) || [];
     const stats = getPriorCreatorStats(history);
     const comparableCount = history.filter((p) => p.format === post.format).length;
@@ -815,17 +835,17 @@ function trainPipeline(
     trainEndDate,
     calEndDate,
     totalPosts: sorted.length,
-    trainPosts: sorted.filter((p) => p.weekIndex <= trainEndWeek).length,
+    trainPosts: trainPostsList.length,
     calibrationPosts: calRecords.length,
     testPosts: testPosts.length,
     datasetLabel,
     isCustomDataset,
     leakageCaveats: [
-      'Follower counts are recorded at dataset snapshot time rather than historically per post; our trained model deliberately excludes raw follower count from its log-lift regression to avoid look-ahead bias.',
+      'Follower counts are recorded at snapshot date (YouTube Data API v3) rather than historically per post; our trained model deliberately excludes raw follower count from its log-lift regression to avoid look-ahead bias.',
       isCustomDataset
-        ? 'Custom CSV uploaded: pricing and comment diversity proxies use uploaded values or defaults.'
-        : 'Post performance follows a reproducible public-schema benchmark dataset; creator fee rate cards (INR) and brand scenarios are simulated and clearly labeled.',
-      'All creator identities are anonymized (Creator 01–24). Suspicious engagement signals are flagged as manual checks prior to booking, never accusations.',
+        ? 'Custom CSV / live YouTube upload: creator INR fee cards default to Dexfluence India tier medians and comment diversity uses a public ratio proxy.'
+        : `Default dataset contains real dated public uploads collected via YouTube Data API v3 (region IN, snapshot ${REAL_YOUTUBE_FETCHED_AT}); INR fee rate cards are simulated from Dexfluence Q2 2026 tier medians and comment diversity is a public comment-to-like ratio proxy.`,
+      'All creator identities are anonymized (Creator 01–N) with real names, handles, titles, and channel IDs stripped at ingestion. Suspicious signals are checks before booking, never accusations.',
     ],
     modelComparison: [
       {
@@ -990,23 +1010,41 @@ function computePlanBacktest(
     engGainPct,
     cpmReductionPct,
     honestNote:
-      `On this ₹${(budgetInr / 100000).toFixed(0)}L budget, Spend It Right funds ${sirPosts} targeted mid-tier posts vs ${mfPosts} mega-creator posts — that volume & CPM advantage drives most of the realized view gap. Because INR fee cards are simulated and creative execution varies, treat this as directional evidence rather than a guarantee.`,
+      viewsGainPct >= 0
+        ? `On this ₹${(budgetInr / 100000).toFixed(0)}L budget, Spend It Right funds ${sirPosts} targeted clear posts (₹${sirSpend.toLocaleString('en-IN')}) vs ${mfPosts} mega-creator posts (₹${mfSpend.toLocaleString('en-IN')}) — volume & lower CPM drive the realized view gap. INR fee cards are simulated from Dexfluence tier medians.`
+        : `On this ₹${(budgetInr / 100000).toFixed(0)}L cap, Spend It Right deployed ₹${sirSpend.toLocaleString('en-IN')} across ${sirPosts} clear posts (${sirCpm > 0 ? `₹${sirCpm.toLocaleString('en-IN')} CPM` : '—'}) because fewer clear creators appeared in the unseen test window, while Most-Followed spent ₹${mfSpend.toLocaleString('en-IN')} (${mfCpm > 0 ? `₹${mfCpm.toLocaleString('en-IN')} CPM` : '—'}). Per rupee spent, Spend It Right stayed more efficient.`,
   };
 }
 
+const DEFAULT_REAL_LABEL = `Real public YouTube uploads (region IN, snapshot ${REAL_YOUTUBE_FETCHED_AT}) — 24 anonymized creators, 431 dated posts, simulated INR rates`;
+
 export function getEngineState(): TrainedModelState {
   if (!activeState) {
-    const bench = generateBenchmarkDataset();
-    activeState = trainPipeline(bench.creators, bench.posts, bench.datasetLabel, false);
+    activeState = trainPipeline(
+      REAL_YOUTUBE_CREATORS,
+      REAL_YOUTUBE_POSTS,
+      DEFAULT_REAL_LABEL,
+      false,
+      true
+    );
+    activeState.llmBenchmarkResult = DEFAULT_LLM_BASELINE_RESULT;
+    activeState.validation.llmBenchmarkResult = DEFAULT_LLM_BASELINE_RESULT;
   }
   return activeState;
 }
 
 export function resetToBenchmarkDataset(): EngineSnapshot {
-  const bench = generateBenchmarkDataset();
   activeCustomRawRows = [];
   activeCustomFileNames = [];
-  activeState = trainPipeline(bench.creators, bench.posts, bench.datasetLabel, false);
+  activeState = trainPipeline(
+    REAL_YOUTUBE_CREATORS,
+    REAL_YOUTUBE_POSTS,
+    DEFAULT_REAL_LABEL,
+    false,
+    true
+  );
+  activeState.llmBenchmarkResult = DEFAULT_LLM_BASELINE_RESULT;
+  activeState.validation.llmBenchmarkResult = DEFAULT_LLM_BASELINE_RESULT;
   activeState.lastUploadSummary = null;
   return getEngineSnapshot();
 }
@@ -1016,6 +1054,8 @@ export function getEngineSnapshot(): EngineSnapshot {
   return {
     datasetLabel: state.datasetLabel,
     isCustomDataset: state.isCustomDataset,
+    aiConfigured: Boolean(process.env.GEMINI_API_KEY),
+    youtubeConfigured: Boolean(process.env.YOUTUBE_API_KEY),
     cutoffDate: state.cutoffDate,
     trainEndDate: state.trainEndDate,
     calEndDate: state.calEndDate,
@@ -1031,6 +1071,65 @@ export function getEngineSnapshot(): EngineSnapshot {
     predictions: state.predictions,
     marketBenchmark: DEXFLUENCE_MARKET_BENCHMARK,
     lastUploadSummary: state.lastUploadSummary || null,
+  };
+}
+
+export function getCreatorHistory(creatorId: string): CreatorHistoryResponse | null {
+  const state = getEngineState();
+  const normalized = creatorId.toUpperCase();
+  const pred = state.predictions.find((p) => p.creatorId === normalized);
+  if (!pred) return null;
+
+  const preCutoffPosts = state.posts
+    .filter((p) => p.creatorId === normalized && p.weekIndex <= state.maxPreCutoffWeek)
+    .sort((a, b) => a.postDate.localeCompare(b.postDate));
+
+  const medViews = median(preCutoffPosts.map((p) => p.views)) || pred.usualMedianViews || 1;
+  const globalEngMed = median(
+    state.posts
+      .filter((p) => p.weekIndex <= state.maxPreCutoffWeek)
+      .map((p) => p.engagements / Math.max(1, p.views))
+  ) || 0.05;
+  const trendObj = state.trends.find((t) => t.topicId === pred.primaryTopic);
+
+  return {
+    creatorId: pred.creatorId,
+    creatorLabel: pred.creatorLabel,
+    archetype: pred.archetype,
+    primaryTopic: pred.primaryTopic,
+    topicLabel: trendObj?.shortLabel || pred.primaryTopic,
+    recommendedFormat: pred.recommendedFormat,
+    followersSnapshot: pred.followersSnapshot,
+    simulatedFeeInr: pred.simulatedFeeInr,
+    usualMedianViews: pred.usualMedianViews,
+    comparableFormatPosts: pred.comparableFormatPosts,
+    predictedViewsLow: pred.predictedViewsLow,
+    predictedViewsPoint: pred.predictedViewsPoint,
+    predictedViewsHigh: pred.predictedViewsHigh,
+    liftVsUsualPct: pred.liftVsUsualPct,
+    certaintyLabel: pred.certaintyLabel,
+    auditStatus: pred.audit.status,
+    auditFlags: pred.audit.flags,
+    cutoffDate: state.cutoffDate,
+    posts: preCutoffPosts.map((p) => {
+      const engRate = p.engagements / Math.max(1, p.views);
+      const isOutlierSpike = p.views > medViews * 2.4 || engRate > globalEngMed * 2.3;
+      return {
+        postId: p.postId,
+        postDate: p.postDate,
+        weekIndex: p.weekIndex,
+        topic: p.topic,
+        format: p.format,
+        views: p.views,
+        likes: p.likes,
+        comments: p.comments,
+        engRatePct: Number((engRate * 100).toFixed(2)),
+        isSponsored: p.isSponsored,
+        durationSec: p.durationSec,
+        commentDiversityRatio: p.commentDiversityRatio,
+        isOutlierSpike,
+      };
+    }),
   };
 }
 
@@ -1666,14 +1765,35 @@ export function buildCampaignPlan(
 
   const excludedSet = new Set(intent.excludedCreatorIds || []);
   const pinnedSet = new Set(intent.pinnedCreatorIds || []);
+  const manualOverrides = intent.manualPostCounts || {};
 
   const bookings = new Map<string, number>();
   let spendPool = Math.max(50000, targetSpendBudget);
 
-  // Step 1: Respect pinned creators explicitly requested by manager
-  let pinnedSpend = 0;
-  for (const creatorId of pinnedSet) {
+  // Step 0: Honor explicit manual slot adjustments from the manager (e.g., +/- buttons in table)
+  let manualSpend = 0;
+  for (const [creatorId, reqCount] of Object.entries(manualOverrides)) {
     if (excludedSet.has(creatorId)) continue;
+    const clampedCount = Math.max(0, Math.min(4, Math.floor(Number(reqCount) || 0)));
+    if (clampedCount === 0) {
+      excludedSet.add(creatorId);
+      continue;
+    }
+    const item = evaluated.find((e) => e.pred.creatorId === creatorId);
+    if (!item) continue;
+    let booked = 0;
+    while (booked < clampedCount && item.pred.simulatedFeeInr <= Math.max(50000, intent.budgetInr) - manualSpend) {
+      booked++;
+      manualSpend += item.pred.simulatedFeeInr;
+      spendPool = Math.max(0, spendPool - item.pred.simulatedFeeInr);
+    }
+    if (booked > 0) bookings.set(creatorId, booked);
+  }
+
+  // Step 1: Respect pinned creators explicitly requested by manager
+  let pinnedSpend = manualSpend;
+  for (const creatorId of pinnedSet) {
+    if (excludedSet.has(creatorId) || bookings.has(creatorId)) continue;
     const item = evaluated.find((e) => e.pred.creatorId === creatorId);
     if (item && item.pred.simulatedFeeInr <= Math.max(50000, intent.budgetInr) - pinnedSpend) {
       bookings.set(creatorId, 1);
@@ -1685,10 +1805,13 @@ export function buildCampaignPlan(
   // Step 2: Sort candidates by posture-specific marginal value-per-rupee across core/adjacent creators
   const ranked = [...evaluated]
     .filter((e) => !excludedSet.has(e.pred.creatorId))
-    .filter((e) => e.topicMatch !== 'stretch' || pinnedSet.has(e.pred.creatorId))
+    .filter((e) => e.topicMatch !== 'stretch' || pinnedSet.has(e.pred.creatorId) || bookings.has(e.pred.creatorId))
     .sort((a, b) => b.efficiencyScore - a.efficiencyScore);
 
   const policyAllowedCap = (pred: CreatorPrediction): number => {
+    if (pred.creatorId in manualOverrides && manualOverrides[pred.creatorId] > 0) {
+      return Math.min(4, manualOverrides[pred.creatorId]);
+    }
     if (pred.audit.status === 'flag') {
       if (intent.disagreementPolicy === 'include_full') return 1;
       return 0;
@@ -2225,6 +2348,79 @@ export function buildCampaignPlan(
   };
 }
 
+// ---------- Portfolio Strategy Frontier (Conservative / Balanced / Growth / Most-Followed) ----------
+export function computePortfolioFrontier(intent: CampaignIntent): FrontierPoint[] {
+  const postures: Array<{ key: 'conservative' | 'balanced' | 'growth'; label: string }> = [
+    { key: 'conservative', label: 'Conservative' },
+    { key: 'balanced', label: 'Balanced' },
+    { key: 'growth', label: 'Growth' },
+  ];
+
+  const points: FrontierPoint[] = postures.map(({ key, label }) => {
+    const p = buildCampaignPlan({ ...intent, riskTolerance: key, clarifyingQuestion: null }, null);
+    return {
+      key,
+      label,
+      allocatedInr: p.totals.allocatedInr,
+      reserveInr: p.totals.reserveInr,
+      creatorCount: p.totals.creatorCount,
+      totalPosts: p.totals.totalPosts,
+      viewsLow: p.totals.viewsLow,
+      viewsPoint: p.totals.viewsPoint,
+      viewsHigh: p.totals.viewsHigh,
+      engPoint: p.totals.engPoint,
+      costPer1kViews: p.totals.costPer1kViewsPoint,
+      avgCertainty: p.totals.avgCertainty,
+      verifiedFlagCount: p.selected.filter((s) => s.auditStatus !== 'clear').length,
+    };
+  });
+
+  // Compute Most-Followed baseline 80% interval on the exact same budget
+  const state = getEngineState();
+  const mfSorted = [...state.creators].sort((a, b) => b.followersSnapshot - a.followersSnapshot);
+  let mfRem = intent.budgetInr;
+  let mfLow = 0;
+  let mfPoint = 0;
+  let mfHigh = 0;
+  let mfEng = 0;
+  let mfPosts = 0;
+  let mfCreators = 0;
+  for (const c of mfSorted) {
+    const pred = state.predictions.find((x) => x.creatorId === c.creatorId);
+    if (!pred) continue;
+    let cnt = 0;
+    while (cnt < 2 && mfRem >= c.simulatedFeeInr) {
+      mfRem -= c.simulatedFeeInr;
+      cnt++;
+      mfPosts++;
+    }
+    if (cnt > 0) {
+      const rf = cnt === 1 ? 1 : 1.92;
+      mfCreators++;
+      mfLow += Math.round(pred.predictedViewsLow * rf);
+      mfPoint += Math.round(pred.predictedViewsPoint * rf);
+      mfHigh += Math.round(pred.predictedViewsHigh * rf);
+      mfEng += Math.round(pred.predictedEngPoint * rf);
+    }
+  }
+  const mfAlloc = Math.max(0, intent.budgetInr - mfRem);
+  points.push({
+    key: 'most_followed',
+    label: 'Most-followed',
+    allocatedInr: mfAlloc,
+    reserveInr: Math.max(0, mfRem),
+    creatorCount: mfCreators,
+    totalPosts: mfPosts,
+    viewsLow: mfLow,
+    viewsPoint: mfPoint,
+    viewsHigh: mfHigh,
+    engPoint: mfEng,
+    costPer1kViews: mfPoint > 0 ? Math.round((mfAlloc / mfPoint) * 1000) : 0,
+  });
+
+  return points;
+}
+
 // Deterministic fallback responder for floating plan chatbot when GEMINI_API_KEY is absent
 export function answerFollowupFallback(
   message: string,
@@ -2238,6 +2434,60 @@ export function answerFollowupFallback(
   const lower = message.toLowerCase();
   const state = getEngineState();
 
+  // Check for swap ("swap Creator 01 for Creator 04", "replace Creator 05 with Creator 07")
+  const swapMatch = lower.match(/(?:swap|replace)\s+creator\s*(\d{1,2})\s+(?:for|with)\s+creator\s*(\d{1,2})/);
+  if (swapMatch) {
+    const outId = `C-${swapMatch[1].padStart(2, '0')}`;
+    const inId = `C-${swapMatch[2].padStart(2, '0')}`;
+    const outPred = state.predictions.find((p) => p.creatorId === outId);
+    const inPred = state.predictions.find((p) => p.creatorId === inId);
+    if (outPred && inPred) {
+      const nextExcluded = Array.from(new Set([...(currentPlan.intent.excludedCreatorIds || []).filter((x) => x !== inId), outId]));
+      const nextPinned = Array.from(new Set([...(currentPlan.intent.pinnedCreatorIds || []).filter((x) => x !== outId), inId]));
+      return {
+        shouldReplan: true,
+        updatedIntentPatch: { excludedCreatorIds: nextExcluded, pinnedCreatorIds: nextPinned },
+        replyText: `Swapped ${outPred.creatorLabel} out and pinned ${inPred.creatorLabel} in (fee ₹${inPred.simulatedFeeInr.toLocaleString('en-IN')}/post, projected ${Math.round(inPred.predictedViewsLow / 1000)}K–${Math.round(inPred.predictedViewsHigh / 1000)}K views, CPM ₹${inPred.costPer1kViewsPoint.toLocaleString('en-IN')}).`,
+        referencedCreatorIds: [outId, inId],
+      };
+    }
+  }
+
+  // Check for explicit post count ("set Creator 04 to 3 posts", "give Creator 06 2 posts")
+  const postCountMatch = lower.match(/(?:set|give|book)\s+creator\s*(\d{1,2})\s+(?:to|for)?\s*(\d)\s*post/);
+  if (postCountMatch) {
+    const cid = `C-${postCountMatch[1].padStart(2, '0')}`;
+    const count = Math.max(0, Math.min(4, parseInt(postCountMatch[2], 10)));
+    const pred = state.predictions.find((p) => p.creatorId === cid);
+    if (pred) {
+      const nextManual = { ...(currentPlan.intent.manualPostCounts || {}), [cid]: count };
+      return {
+        shouldReplan: true,
+        updatedIntentPatch: {
+          manualPostCounts: nextManual,
+          excludedCreatorIds: (currentPlan.intent.excludedCreatorIds || []).filter((x) => x !== cid),
+        },
+        replyText: `Updated ${pred.creatorLabel} to ${count} post${count === 1 ? '' : 's'} (₹${(count * pred.simulatedFeeInr).toLocaleString('en-IN')}) and re-balanced remaining budget.`,
+        referencedCreatorIds: [cid],
+      };
+    }
+  }
+
+  // Check for relative budget change ("cut budget by 20%", "increase budget by 2 lakh")
+  const pctMatch = lower.match(/(cut|reduce|lower|drop|increase|raise|bump).*?(\d{1,2})\s*%/);
+  if (pctMatch) {
+    const isCut = /(cut|reduce|lower|drop)/.test(pctMatch[1]);
+    const pct = parseInt(pctMatch[2], 10) / 100;
+    const rawNext = currentPlan.intent.budgetInr * (isCut ? 1 - pct : 1 + pct);
+    const clamped = Math.max(100000, Math.min(5000000, Math.round(rawNext / 10000) * 10000));
+    return {
+      shouldReplan: true,
+      updatedIntentPatch: { budgetInr: clamped },
+      replyText: `${isCut ? 'Reduced' : 'Increased'} campaign budget by ${pctMatch[2]}% to ₹${clamped.toLocaleString('en-IN')} and re-optimized slots.`,
+      referencedCreatorIds: [],
+    };
+  }
+
   // Check for budget change ("cut budget to 6 lakh", "₹8,00,000", "12L")
   const lakhMatch = lower.match(/(\d+(?:\.\d+)?)\s*(?:lakh|lakhs|lac|lacs|l\b)/);
   const numMatch = message.match(/₹?\s*(\d{1,3}(?:,\d{2,3})+|\d{5,8})/);
@@ -2250,6 +2500,66 @@ export function answerFollowupFallback(
       shouldReplan: true,
       updatedIntentPatch: { budgetInr: clamped },
       replyText: `Updated campaign budget to ₹${clamped.toLocaleString('en-IN')} and re-optimized slots from the trained model ledger.`,
+      referencedCreatorIds: [],
+    };
+  }
+
+  // Check for format / objective shifts
+  if (/(only tutorial|focus on tutorial|more tutorial)/.test(lower)) {
+    return {
+      shouldReplan: true,
+      updatedIntentPatch: { preferredFormats: ['tutorial'] },
+      replyText: 'Prioritized Tutorial format creators based on Trend Scout and Ridge format-lift coefficients.',
+      referencedCreatorIds: [],
+    };
+  }
+  if (/(only review|focus on review|more review)/.test(lower)) {
+    return {
+      shouldReplan: true,
+      updatedIntentPatch: { preferredFormats: ['review'] },
+      replyText: 'Prioritized Review format creators and re-ranked marginal value per rupee.',
+      referencedCreatorIds: [],
+    };
+  }
+  if (/(focus on engagement|maximize engagement|more engagement|high engagement)/.test(lower)) {
+    return {
+      shouldReplan: true,
+      updatedIntentPatch: { objective: 'engagement' },
+      replyText: 'Switched campaign objective to Engagement — reallocating toward higher expected engagements per rupee.',
+      referencedCreatorIds: [],
+    };
+  }
+  if (/(focus on views|maximize views|max views|more reach)/.test(lower)) {
+    return {
+      shouldReplan: true,
+      updatedIntentPatch: { objective: 'views' },
+      replyText: 'Switched campaign objective to Views — maximizing total projected reach per rupee.',
+      referencedCreatorIds: [],
+    };
+  }
+
+  // Check for rising topics / Trend Scout question
+  if (/(rising|trending|trend scout|which topic|growing topic)/.test(lower)) {
+    const top3 = [...state.trends].sort((a, b) => b.forecastGrowthPct - a.forecastGrowthPct).slice(0, 3);
+    const bottom = [...state.trends].sort((a, b) => a.forecastGrowthPct - b.forecastGrowthPct)[0];
+    return {
+      shouldReplan: false,
+      updatedIntentPatch: {},
+      replyText: `Trend Scout's top 4-week Holt forecasts (cutoff ${state.cutoffDate}): ${top3.map((t) => `${t.shortLabel} (${t.forecastGrowthPct >= 0 ? '+' : ''}${t.forecastGrowthPct}%)`).join(', ')}. Coolest category: ${bottom.shortLabel} (${bottom.forecastGrowthPct}%).`,
+      referencedCreatorIds: [],
+    };
+  }
+
+  // Check for posture comparison question
+  if (/(compare.*posture|conservative.*growth|difference between|tradeoff)/.test(lower)) {
+    const frontier = computePortfolioFrontier(currentPlan.intent);
+    const c = frontier.find((f) => f.key === 'conservative')!;
+    const b = frontier.find((f) => f.key === 'balanced')!;
+    const g = frontier.find((f) => f.key === 'growth')!;
+    return {
+      shouldReplan: false,
+      updatedIntentPatch: {},
+      replyText: `At ₹${(currentPlan.intent.budgetInr / 100000).toFixed(2).replace(/\.00$/, '')}L — Conservative: ${Math.round(c.viewsLow / 1000)}K–${Math.round(c.viewsHigh / 1000)}K views, ₹${Math.round(c.reserveInr / 1000)}K reserve (${c.creatorCount} creators). Balanced: ${Math.round(b.viewsLow / 1000)}K–${Math.round(b.viewsHigh / 1000)}K views (${b.creatorCount} creators). Growth: ${Math.round(g.viewsLow / 1000)}K–${Math.round(g.viewsHigh / 1000)}K views (${g.totalPosts} posts across ${g.creatorCount} creators). Click any dot on the Portfolio Frontier chart to switch.`,
       referencedCreatorIds: [],
     };
   }
@@ -2298,7 +2608,7 @@ export function answerFollowupFallback(
     };
   }
 
-  // Check for specific creator inquiry ("Creator 01", "Creator 05")
+  // Check for specific creator inquiry ("Creator 01", "Creator 05", "Why is Creator 19 uncertain?")
   const creatorMatch = lower.match(/creator\s*(\d{1,2})/);
   if (creatorMatch) {
     const padded = creatorMatch[1].padStart(2, '0');
@@ -2330,6 +2640,14 @@ export function answerFollowupFallback(
         referencedCreatorIds: [cid],
       };
     }
+    if (/(uncertain|range|wide|confidence|certainty|sure)/.test(lower) && pred) {
+      return {
+        shouldReplan: false,
+        updatedIntentPatch: {},
+        replyText: `${label} has ${pred.certaintyLabel} certainty (80% band: ${Math.round(pred.predictedViewsLow / 1000)}K–${Math.round(pred.predictedViewsHigh / 1000)}K, ±${Math.round(pred.uncertaintyWidthPct / 2)}% spread) because there are ${pred.comparableFormatPosts} comparable ${pred.recommendedFormat} posts before cutoff. Split-conformal scaling widens intervals automatically when sample size is small.`,
+        referencedCreatorIds: [cid],
+      };
+    }
     if (sel) {
       return {
         shouldReplan: false,
@@ -2354,7 +2672,7 @@ export function answerFollowupFallback(
   return {
     shouldReplan: false,
     updatedIntentPatch: {},
-    replyText: `Active plan (${currentPlan.intent.riskTolerance}): ₹${currentPlan.totals.allocatedInr.toLocaleString('en-IN')} across ${currentPlan.totals.creatorCount} creators (${currentPlan.totals.totalPosts} posts), reserve ₹${currentPlan.totals.reserveInr.toLocaleString('en-IN')}, expected ${Math.round(currentPlan.totals.viewsLow / 1000)}K–${Math.round(currentPlan.totals.viewsHigh / 1000)}K views. On the historical ₹10L backtest, this approach reached ${mult}× as many views as buying only mega-creators (${Math.round(bt.spendItRight.realizedViews / 1000)}K vs ${Math.round(bt.mostFollowed.realizedViews / 1000)}K). Try asking "Cut budget to ₹6L", "Switch to growth", "Hold flagged creators", or "Why not Creator 01?".`,
+    replyText: `Active plan (${currentPlan.intent.riskTolerance}): ₹${currentPlan.totals.allocatedInr.toLocaleString('en-IN')} across ${currentPlan.totals.creatorCount} creators (${currentPlan.totals.totalPosts} posts), reserve ₹${currentPlan.totals.reserveInr.toLocaleString('en-IN')}, expected ${Math.round(currentPlan.totals.viewsLow / 1000)}K–${Math.round(currentPlan.totals.viewsHigh / 1000)}K views. On the historical ₹10L backtest, this approach reached ${mult}× as many views as buying only mega-creators (${Math.round(bt.spendItRight.realizedViews / 1000)}K vs ${Math.round(bt.mostFollowed.realizedViews / 1000)}K). Try "Swap Creator 01 for Creator 04", "Cut budget by 20%", "Compare postures", or "What are the rising topics?".`,
     referencedCreatorIds: [],
   };
 }

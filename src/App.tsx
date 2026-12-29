@@ -13,6 +13,7 @@ const STORAGE_KEY = 'spend_it_right_session_v2';
 interface StoredSession {
   plan: CampaignPlan | null;
   previousPlan?: CampaignPlan | null;
+  isPlanAPinned?: boolean;
   turns: CopilotTurn[];
   approvedAt: string | null;
 }
@@ -20,10 +21,10 @@ interface StoredSession {
 function loadSession(): StoredSession {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { plan: null, previousPlan: null, turns: [], approvedAt: null };
+    if (!raw) return { plan: null, previousPlan: null, isPlanAPinned: false, turns: [], approvedAt: null };
     return JSON.parse(raw) as StoredSession;
   } catch {
-    return { plan: null, previousPlan: null, turns: [], approvedAt: null };
+    return { plan: null, previousPlan: null, isPlanAPinned: false, turns: [], approvedAt: null };
   }
 }
 
@@ -39,6 +40,20 @@ function plansDiffer(a: CampaignPlan, b: CampaignPlan): boolean {
   return sigA !== sigB;
 }
 
+async function parseJsonSafe(res: Response, fallbackMsg: string) {
+  const contentType = res.headers.get('content-type') || '';
+  if (contentType.includes('application/json')) {
+    return await res.json();
+  }
+  const text = (await res.text()).trim();
+  if (!res.ok) {
+    throw new Error(
+      text && text.length < 180 ? `${fallbackMsg} (HTTP ${res.status}: ${text})` : `${fallbackMsg} (HTTP ${res.status})`
+    );
+  }
+  throw new Error(fallbackMsg);
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('planner');
   const [snapshot, setSnapshot] = useState<EngineSnapshot | null>(null);
@@ -47,6 +62,7 @@ export default function App() {
   const initial = loadSession();
   const [plan, setPlan] = useState<CampaignPlan | null>(initial.plan);
   const [previousPlan, setPreviousPlan] = useState<CampaignPlan | null>(initial.previousPlan ?? null);
+  const [isPlanAPinned, setIsPlanAPinned] = useState<boolean>(Boolean(initial.isPlanAPinned));
   const [turns, setTurns] = useState<CopilotTurn[]>(initial.turns);
   const [approvedAt, setApprovedAt] = useState<string | null>(initial.approvedAt);
   const [aiWarning, setAiWarning] = useState<string | undefined>(undefined);
@@ -57,17 +73,17 @@ export default function App() {
 
   useEffect(() => {
     try {
-      const payload: StoredSession = { plan, previousPlan, turns, approvedAt };
+      const payload: StoredSession = { plan, previousPlan, isPlanAPinned, turns, approvedAt };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
     } catch {
       // Ignore storage quota errors
     }
-  }, [plan, previousPlan, turns, approvedAt]);
+  }, [plan, previousPlan, isPlanAPinned, turns, approvedAt]);
 
   useEffect(() => {
     fetch('/api/snapshot')
       .then(async (res) => {
-        const data = await res.json();
+        const data = await parseJsonSafe(res, 'Could not load model snapshot.');
         if (!res.ok) throw new Error(data.error || 'Could not load model snapshot.');
         return data as EngineSnapshot;
       })
@@ -79,16 +95,24 @@ export default function App() {
     setIsCreating(true);
     setErrorMsg(null);
     setAiWarning(undefined);
+    const startTs = Date.now();
     try {
       const res = await fetch('/api/plan/create', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ goal }),
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res, 'Could not create plan.');
       if (!res.ok) throw new Error(data.error || 'Could not create plan.');
+      const elapsed = Date.now() - startTs;
+      const prefersReduced =
+        typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (!prefersReduced && elapsed < 750) {
+        await new Promise((r) => setTimeout(r, 750 - elapsed));
+      }
       const nextPlan = data.plan as CampaignPlan;
       setPreviousPlan(null);
+      setIsPlanAPinned(false);
       setPlan(nextPlan);
       setApprovedAt(null);
       if (data.aiWarning) setAiWarning(data.aiWarning);
@@ -122,18 +146,18 @@ export default function App() {
     if (!plan) return;
     setErrorMsg(null);
     const nextIntent: CampaignIntent = { ...plan.intent, ...patch };
+    const comparisonBase = isPlanAPinned && previousPlan ? previousPlan : plan;
     try {
-      const baseline = previousPlan || plan;
       const res = await fetch('/api/plan/replan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ intent: nextIntent, previousPlan: plan }),
+        body: JSON.stringify({ intent: nextIntent, previousPlan: comparisonBase }),
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res, 'Replan failed.');
       if (!res.ok) throw new Error(data.error || 'Replan failed.');
       const nextPlan = data.plan as CampaignPlan;
-      if (plansDiffer(plan, nextPlan)) {
-        setPreviousPlan(baseline.planId === nextPlan.planId ? plan : plan);
+      if (!isPlanAPinned && plansDiffer(plan, nextPlan)) {
+        setPreviousPlan(plan);
       }
       setPlan(nextPlan);
       setApprovedAt(null);
@@ -173,7 +197,7 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ message, currentPlan: plan }),
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res, 'Could not process follow-up question.');
       if (!res.ok) throw new Error(data.error || 'Could not process follow-up question.');
       if (data.replanned) {
         const nextPlan = data.plan as CampaignPlan;
@@ -241,6 +265,11 @@ export default function App() {
   const handlePinPlanA = () => {
     if (!plan) return;
     setPreviousPlan(plan);
+    setIsPlanAPinned(true);
+  };
+
+  const handleUnpinPlanA = () => {
+    setIsPlanAPinned(false);
   };
 
   const handleRevertPlan = () => {
@@ -248,12 +277,14 @@ export default function App() {
     const restored = previousPlan;
     setPreviousPlan(plan);
     setPlan(restored);
+    setIsPlanAPinned(false);
     setApprovedAt(null);
   };
 
   const handleResetBrief = () => {
     setPlan(null);
     setPreviousPlan(null);
+    setIsPlanAPinned(false);
     setTurns([]);
     setApprovedAt(null);
     setErrorMsg(null);
@@ -345,6 +376,7 @@ export default function App() {
             snapshot={snapshot}
             plan={plan}
             previousPlan={previousPlan}
+            isPlanAPinned={isPlanAPinned}
             turns={turns}
             aiWarning={aiWarning}
             approvedAt={approvedAt}
@@ -355,6 +387,7 @@ export default function App() {
             onReplanDirect={handleReplanDirect}
             onFollowup={handleFollowup}
             onPinPlanA={handlePinPlanA}
+            onUnpinPlanA={handleUnpinPlanA}
             onRevertPlan={handleRevertPlan}
             onApprovePlan={handleApprovePlan}
             onResetBrief={handleResetBrief}

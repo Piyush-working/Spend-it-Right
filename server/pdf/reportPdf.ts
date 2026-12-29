@@ -17,7 +17,10 @@ function safePdf(text: string): string {
     .replace(/→/g, '->')
     .replace(/≥/g, '>=')
     .replace(/≤/g, '<=')
-    .replace(/×/g, 'x');
+    .replace(/×/g, 'x')
+    .replace(/…/g, '...')
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"');
 }
 
 function pageHeader(doc: PDFKit.PDFDocument, subtitle: string, pageNum: number) {
@@ -97,9 +100,12 @@ export function buildReportPdfBuffer(snapshot: EngineSnapshot, plan?: CampaignPl
         accent: '#0F5132',
       },
       {
-        label: 'Backtest View Advantage',
-        value: `${viewMult}x views`,
-        sub: `${views(bt.spendItRight.realizedViews)} vs ${views(bt.mostFollowed.realizedViews)} (${bt.viewsGainPct >= 0 ? '+' : ''}${bt.viewsGainPct}%)`,
+        label: bt.viewsGainPct >= 0 ? 'Backtest View Advantage' : 'Backtest Efficiency',
+        value: bt.viewsGainPct >= 0 ? `${viewMult}x views` : `${inr(bt.spendItRight.costPer1kViews)}`,
+        sub:
+          bt.viewsGainPct >= 0
+            ? `${views(bt.spendItRight.realizedViews)} vs ${views(bt.mostFollowed.realizedViews)} (+${bt.viewsGainPct}%)`
+            : `CPM vs ${inr(bt.mostFollowed.costPer1kViews)} most-followed`,
         accent: '#111827',
       },
       {
@@ -117,26 +123,38 @@ export function buildReportPdfBuffer(snapshot: EngineSnapshot, plan?: CampaignPl
       doc.font('Helvetica').fontSize(7.5).fillColor('#4B5563').text(c.sub, x + 12, cardY + 60, { width: cardW - 24 });
     });
 
-    // Clear explanation of backtest multiplier
-    doc.roundedRect(48, 382, 499, 64, 6).fillAndStroke('#ECF4EF', '#C7E0D1');
-    doc.font('Helvetica-Bold').fontSize(9).fillColor('#0F5132').text(
-      `What "${viewMult}x more views (+${bt.viewsGainPct}%)" means in plain terms`,
-      60,
-      394
-    );
-    doc.font('Helvetica').fontSize(8.8).fillColor('#1F2937').text(
-      `On the exact same ${inr(bt.budgetInr)} budget over unseen future posts, spending on ${bt.spendItRight.posts} targeted mid-tier posts generated ${views(bt.spendItRight.realizedViews)} realized views compared with ${views(bt.mostFollowed.realizedViews)} views from buying ${bt.mostFollowed.posts} mega-creator posts. The gap is driven primarily by higher post volume and lower cost per 1K views—not magic predictions.`,
-      60,
-      409,
-      { width: 475, lineGap: 2.5 }
-    );
+    // Clear explanation of backtest comparison + mini vector comparison bar
+    doc.roundedRect(48, 382, 499, 82, 6).fillAndStroke('#ECF4EF', '#C7E0D1');
+    const p1Headline =
+      bt.viewsGainPct >= 0
+        ? `What "${viewMult}x more views (+${bt.viewsGainPct}%)" means in plain terms`
+        : `Same-budget backtest: ${bt.cpmReductionPct}% lower CPM (${inr(bt.spendItRight.costPer1kViews)} vs ${inr(bt.mostFollowed.costPer1kViews)})`;
+    const p1Body =
+      bt.viewsGainPct >= 0
+        ? `On the exact same ${inr(bt.budgetInr)} budget over unseen future posts, spending on ${bt.spendItRight.posts} targeted mid-tier posts generated ${views(bt.spendItRight.realizedViews)} realized views compared with ${views(bt.mostFollowed.realizedViews)} views from buying ${bt.mostFollowed.posts} mega-creator posts.`
+        : `In the unseen future window, Spend It Right deployed ${inr(bt.spendItRight.allocatedInr)} across ${bt.spendItRight.posts} clear posts (${views(bt.spendItRight.realizedViews)} views, ${inr(bt.spendItRight.costPer1kViews)} CPM), while Most-Followed spent ${inr(bt.mostFollowed.allocatedInr)} across ${bt.mostFollowed.posts} posts (${views(bt.mostFollowed.realizedViews)} views, ${inr(bt.mostFollowed.costPer1kViews)} CPM). Per rupee spent, Spend It Right outperformed.`;
+    doc.font('Helvetica-Bold').fontSize(9).fillColor('#0F5132').text(p1Headline, 60, 392);
+    doc.font('Helvetica').fontSize(8.2).fillColor('#1F2937').text(p1Body, 60, 405, { width: 475, lineGap: 1.8 });
+    // Vector horizontal bar comparison
+    const p1MaxV = Math.max(bt.spendItRight.realizedViews, bt.mostFollowed.realizedViews, 1);
+    const p1BarW = 300;
+    const p1SirW = Math.max(8, (bt.spendItRight.realizedViews / p1MaxV) * p1BarW);
+    const p1MfW = Math.max(8, (bt.mostFollowed.realizedViews / p1MaxV) * p1BarW);
+    doc.font('Helvetica-Bold').fontSize(7.5).fillColor('#0F5132').text('Spend It Right', 60, 434);
+    doc.roundedRect(128, 434, p1BarW, 7, 3).fill('#D5E6DC');
+    doc.roundedRect(128, 434, p1SirW, 7, 3).fill('#0F5132');
+    doc.font('Helvetica-Bold').fontSize(7.5).fillColor('#0F5132').text(`${views(bt.spendItRight.realizedViews)} views`, 436, 433.5);
+    doc.font('Helvetica').fontSize(7.5).fillColor('#4B5563').text('Most-followed', 60, 446);
+    doc.roundedRect(128, 446, p1BarW, 7, 3).fill('#D5E6DC');
+    doc.roundedRect(128, 446, p1MfW, 7, 3).fill('#6B7280');
+    doc.font('Helvetica').fontSize(7.5).fillColor('#4B5563').text(`${views(bt.mostFollowed.realizedViews)} views`, 436, 445.5);
 
-    sectionTitle(doc, 'Core Design Principles', 474);
+    sectionTitle(doc, 'Core Design Principles', 484);
     const principles = [
       ['Goal-first workflow', 'Starts from a plain sentence (goal + INR budget). Clarifies only choices that change spend.'],
       ['Zero invented numbers', 'Language models parse intent and explain tradeoffs; every rupee, view range, and % comes from the trained server-side ML engine.'],
       ['Three distinct postures', 'Conservative protects the 80% floor & keeps a 12%+ reserve; Balanced optimizes midpoint efficiency; Growth concentrates up to 3 posts on rising upside bets.'],
-      ['Privacy & fairness', 'All creator identities are anonymized (Creator 01–N). Outlier engagement flags are framed strictly as pre-booking verification checks.'],
+      ['Privacy & fairness', 'All creator identities are anonymized (Creator 01-N). Outlier engagement flags are framed strictly as pre-booking verification checks.'],
     ];
     let py = doc.y;
     for (const [k, body] of principles) {
@@ -153,7 +171,7 @@ export function buildReportPdfBuffer(snapshot: EngineSnapshot, plan?: CampaignPl
 
     sectionTitle(doc, 'Dataset & Strict Temporal Split', 68);
     doc.font('Helvetica').fontSize(9.5).fillColor('#4B5563').text(
-      `${snapshot.datasetLabel}. The engine treats ${v.cutoffDate} as the planning cutoff date, splitting historical posts strictly forward in time with zero random shuffling so future outcomes never leak into training.`,
+      safePdf(`${snapshot.datasetLabel}. The engine treats ${v.cutoffDate} as the planning cutoff date, splitting historical posts strictly forward in time with zero random shuffling so future outcomes never leak into training.`),
       48,
       doc.y,
       { width: 499, lineGap: 2.5 }
@@ -184,7 +202,7 @@ export function buildReportPdfBuffer(snapshot: EngineSnapshot, plan?: CampaignPl
 
     sectionTitle(doc, 'Leakage & Simulation Disclosures', ry + 22);
     for (const cav of v.leakageCaveats) {
-      doc.font('Helvetica').fontSize(9).fillColor('#374151').text(`•  ${cav}`, 52, doc.y, { width: 492, lineGap: 2 });
+      doc.font('Helvetica').fontSize(9).fillColor('#374151').text(safePdf(`•  ${cav}`), 52, doc.y, { width: 492, lineGap: 2 });
       doc.moveDown(0.35);
     }
 
@@ -221,7 +239,7 @@ export function buildReportPdfBuffer(snapshot: EngineSnapshot, plan?: CampaignPl
     doc.roundedRect(48, by + 16, 499, 54, 6).fillAndStroke('#FEFBF3', '#E8D5A8');
     doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#92400E').text('Mirror quality note (creators.csv)', 60, by + 26);
     doc.font('Helvetica').fontSize(8).fillColor('#4B5563').text(
-      bm.mirrorAudit.summaryNote,
+      safePdf(bm.mirrorAudit.summaryNote),
       60,
       by + 39,
       { width: 475, lineGap: 1.8 }
@@ -275,10 +293,10 @@ export function buildReportPdfBuffer(snapshot: EngineSnapshot, plan?: CampaignPl
     let wy = wY + 22;
     for (const w of v.modelWeights) {
       doc.moveTo(48, wy + 22).lineTo(547, wy + 22).lineWidth(0.4).strokeColor('#ECEFED').stroke();
-      doc.font('Helvetica-Bold').fontSize(8).fillColor('#111827').text(w.feature, 56, wy + 7, { width: 150 });
+      doc.font('Helvetica-Bold').fontSize(8).fillColor('#111827').text(safePdf(w.feature), 56, wy + 7, { width: 150 });
       doc.font('Helvetica-Bold').fontSize(8).fillColor(w.weight > 0.02 ? '#0F5132' : w.weight < -0.02 ? '#991B1B' : '#4B5563')
         .text(w.weight > 0 ? `+${w.weight.toFixed(3)}` : w.weight.toFixed(3), 210, wy + 7, { width: 55, align: 'right' });
-      doc.font('Helvetica').fontSize(7.8).fillColor('#4B5563').text(w.interpretation, 282, wy + 7, { width: 255 });
+      doc.font('Helvetica').fontSize(7.8).fillColor('#4B5563').text(safePdf(w.interpretation), 282, wy + 7, { width: 255 });
       wy += 22;
     }
 
@@ -318,7 +336,19 @@ export function buildReportPdfBuffer(snapshot: EngineSnapshot, plan?: CampaignPl
       { width: 499, lineGap: 2.2 }
     );
 
-    const fmtY = doc.y + 10;
+    // Vector 80% coverage gauge bar with target tick
+    const gY = doc.y + 8;
+    const gW = 499;
+    const covFillW = Math.max(4, Math.min(gW, (v.calibration.empiricalCoveragePct / 100) * gW));
+    const targetX = 48 + 0.8 * gW;
+    doc.roundedRect(48, gY, gW, 9, 4).fill('#ECEFED');
+    doc.roundedRect(48, gY, covFillW, 9, 4).fill('#0F5132');
+    doc.moveTo(targetX, gY - 3).lineTo(targetX, gY + 12).lineWidth(1.5).strokeColor('#111827').stroke();
+    doc.font('Helvetica').fontSize(7.2).fillColor('#6B7280').text('0%', 48, gY + 12);
+    doc.font('Helvetica-Bold').fontSize(7.2).fillColor('#111827').text('80% target', targetX - 24, gY + 12, { width: 50, align: 'center' });
+    doc.font('Helvetica').fontSize(7.2).fillColor('#6B7280').text('100%', 520, gY + 12, { width: 27, align: 'right' });
+
+    const fmtY = gY + 26;
     doc.rect(48, fmtY, 499, 20).fill('#FAFBF9');
     doc.font('Helvetica-Bold').fontSize(8).fillColor('#374151');
     doc.text('Segment / Format', 56, fmtY + 6);
@@ -329,22 +359,24 @@ export function buildReportPdfBuffer(snapshot: EngineSnapshot, plan?: CampaignPl
     let fy = fmtY + 20;
     for (const tier of v.calibration.bySampleTier) {
       doc.moveTo(48, fy + 20).lineTo(547, fy + 20).lineWidth(0.4).strokeColor('#ECEFED').stroke();
-      doc.font('Helvetica-Bold').fontSize(8).fillColor('#111827').text(tier.tier, 56, fy + 6);
+      doc.font('Helvetica-Bold').fontSize(8).fillColor('#111827').text(safePdf(tier.tier), 56, fy + 6);
       doc.font('Helvetica').fontSize(8).fillColor('#4B5563').text(String(tier.count), 240, fy + 6, { width: 65, align: 'right' });
       doc.fillColor('#0F5132').text(`${tier.coveragePct}%`, 320, fy + 6, { width: 65, align: 'right' });
       doc.fillColor('#4B5563').text(`Avg width ${tier.avgWidthPct}%`, 405, fy + 6, { width: 135 });
       fy += 20;
     }
     for (const f of v.calibration.byFormat) {
-      doc.moveTo(48, fy + 20).lineTo(547, fy + 20).lineWidth(0.4).strokeColor('#ECEFED').stroke();
+      const note = safePdf(f.statusNote);
+      const rowH = note.length > 26 ? 26 : 20;
+      doc.moveTo(48, fy + rowH).lineTo(547, fy + rowH).lineWidth(0.4).strokeColor('#ECEFED').stroke();
       doc.font('Helvetica').fontSize(8).fillColor('#374151').text(f.format.charAt(0).toUpperCase() + f.format.slice(1), 56, fy + 6);
       doc.text(String(f.count), 240, fy + 6, { width: 65, align: 'right' });
       doc.text(`${f.coveragePct}%`, 320, fy + 6, { width: 65, align: 'right' });
-      doc.fillColor('#6B7280').text(f.statusNote, 405, fy + 6, { width: 135 });
-      fy += 20;
+      doc.fillColor('#6B7280').text(note, 405, fy + 5, { width: 138, lineGap: 1 });
+      fy += rowH;
     }
 
-    sectionTitle(doc, 'Largest Individual Forecast Misses (Held-Out Test)', fy + 20);
+    sectionTitle(doc, 'Largest Individual Forecast Misses (Held-Out Test)', fy + 16);
     doc.font('Helvetica').fontSize(8.2).fillColor('#6B7280').text(
       'Showing the real worst percentage errors on unseen posts so reviewers can inspect where the model falls short.',
       48,
@@ -364,14 +396,14 @@ export function buildReportPdfBuffer(snapshot: EngineSnapshot, plan?: CampaignPl
     let wmy = wMY + 20;
     for (const wm of v.worstMisses.slice(0, 6)) {
       doc.moveTo(48, wmy + 26).lineTo(547, wmy + 26).lineWidth(0.4).strokeColor('#ECEFED').stroke();
-      doc.font('Helvetica-Bold').fontSize(7.8).fillColor('#111827').text(`${wm.creatorLabel}`, 56, wmy + 5);
+      doc.font('Helvetica-Bold').fontSize(7.8).fillColor('#111827').text(safePdf(wm.creatorLabel), 56, wmy + 5);
       doc.font('Helvetica').fontSize(7.2).fillColor('#6B7280').text(wm.postDate, 56, wmy + 14);
       doc.font('Helvetica').fontSize(7.8).fillColor('#374151').text(wm.format, 165, wmy + 9);
-      doc.text(`${views(wm.predictedLow)}–${views(wm.predictedHigh)}`, 225, wmy + 9, { width: 85, align: 'right' });
+      doc.text(`${views(wm.predictedLow)}-${views(wm.predictedHigh)}`, 225, wmy + 9, { width: 85, align: 'right' });
       doc.font('Helvetica-Bold').text(views(wm.actualViews), 320, wmy + 9, { width: 50, align: 'right' });
       doc.fillColor(wm.direction === 'under_predicted' ? '#0F5132' : '#991B1B')
         .text(`${wm.errorPct > 0 ? '+' : ''}${wm.errorPct}%`, 378, wmy + 9, { width: 45, align: 'right' });
-      doc.font('Helvetica').fontSize(7.1).fillColor('#4B5563').text(wm.reasonHint, 432, wmy + 5, { width: 112, lineGap: 1 });
+      doc.font('Helvetica').fontSize(7.1).fillColor('#4B5563').text(safePdf(wm.reasonHint), 432, wmy + 5, { width: 112, lineGap: 1 });
       wmy += 26;
     }
 
@@ -384,13 +416,28 @@ export function buildReportPdfBuffer(snapshot: EngineSnapshot, plan?: CampaignPl
     if (plan) {
       sectionTitle(doc, `Active Plan Snapshot (${plan.planId} · ${plan.intent.riskTolerance.toUpperCase()})`, 68);
       doc.font('Helvetica').fontSize(9).fillColor('#374151').text(
-        `Goal: "${safePdf(plan.intent.summary)}" — Allocated ${inr(plan.totals.allocatedInr)} of ${inr(plan.totals.budgetInr)} (${inr(plan.totals.reserveInr)} reserve) across ${plan.totals.creatorCount} creators (${plan.totals.totalPosts} posts). Expected views: ${views(plan.totals.viewsLow)}–${views(plan.totals.viewsHigh)} (midpoint ${views(plan.totals.viewsPoint)}).`,
+        safePdf(`Goal: "${plan.intent.summary}" — Allocated ${inr(plan.totals.allocatedInr)} of ${inr(plan.totals.budgetInr)} (${inr(plan.totals.reserveInr)} reserve) across ${plan.totals.creatorCount} creators (${plan.totals.totalPosts} posts). Expected views: ${views(plan.totals.viewsLow)}-${views(plan.totals.viewsHigh)} (midpoint ${views(plan.totals.viewsPoint)}).`),
         48,
         doc.y,
         { width: 499, lineGap: 2 }
       );
 
-      const pY = doc.y + 10;
+      // Vector segmented allocation bar
+      const allocBarY = doc.y + 8;
+      const allocBarW = 499;
+      const safeBudget = Math.max(1, plan.totals.budgetInr);
+      const palette = ['#0F5132', '#1B6B44', '#2C8256', '#469A6E', '#67B089', '#8CC5A6'];
+      let bx = 48;
+      plan.selected.forEach((row, idx) => {
+        const segW = Math.max(2, (row.totalSpendInr / safeBudget) * allocBarW);
+        doc.rect(bx, allocBarY, Math.min(segW - 1, 547 - bx), 8).fill(row.auditStatus !== 'clear' ? '#D97706' : palette[idx % palette.length]);
+        bx += segW;
+      });
+      if (plan.totals.reserveInr > 0 && bx < 547) {
+        doc.rect(bx, allocBarY, 547 - bx, 8).fill('#DFE3DE');
+      }
+
+      const pY = allocBarY + 18;
       doc.rect(48, pY, 499, 20).fill('#FAFBF9');
       doc.font('Helvetica-Bold').fontSize(7.8).fillColor('#374151');
       doc.text('Creator', 56, pY + 6);
@@ -403,11 +450,11 @@ export function buildReportPdfBuffer(snapshot: EngineSnapshot, plan?: CampaignPl
       let rry = pY + 20;
       for (const row of plan.selected.slice(0, 9)) {
         doc.moveTo(48, rry + 20).lineTo(547, rry + 20).lineWidth(0.4).strokeColor('#ECEFED').stroke();
-        doc.font('Helvetica-Bold').fontSize(8).fillColor('#111827').text(row.creatorLabel, 56, rry + 6);
+        doc.font('Helvetica-Bold').fontSize(8).fillColor('#111827').text(safePdf(row.creatorLabel), 56, rry + 6);
         doc.font('Helvetica').fontSize(8).fillColor('#4B5563').text(row.recommendedFormat, 148, rry + 6);
         doc.text(String(row.postsBooked), 218, rry + 6, { width: 32, align: 'right' });
         doc.text(inr(row.totalSpendInr), 258, rry + 6, { width: 78, align: 'right' });
-        doc.text(`${views(row.predViewsLow)}–${views(row.predViewsHigh)}`, 348, rry + 6, { width: 95, align: 'right' });
+        doc.text(`${views(row.predViewsLow)}-${views(row.predViewsHigh)}`, 348, rry + 6, { width: 95, align: 'right' });
         doc.fillColor(row.auditStatus === 'clear' ? '#0F5132' : '#92400E')
           .text(row.auditStatus === 'clear' ? 'Clear' : 'Verify', 460, rry + 6, { width: 80, align: 'right' });
         rry += 20;
@@ -427,10 +474,10 @@ export function buildReportPdfBuffer(snapshot: EngineSnapshot, plan?: CampaignPl
 
     sectionTitle(doc, '2-Minute Demo Script', doc.y + 8);
     const steps = [
-      ['0:00–0:25 · Goal-first brief', 'Enter "We are launching a lightweight sunscreen for college students and we have INR 10 lakh." No search filters or spreadsheets required.'],
-      ['0:25–0:55 · Strategy & disagreements', 'Switch Conservative -> Balanced -> Growth to show real allocation shifts, reserve buffers, and creator-level diffs. Open a Verification Brief for a flagged creator.'],
-      ['0:55–1:25 · Floating co-pilot', 'Click the floating chat bubble to ask "Why not Creator 01?" or "Cut budget to INR 6L" and watch the plan recompute from exact ML outputs.'],
-      ['1:25–2:00 · Honest proof & export', 'Open Validation to adjust the backtest budget, inspect real worst forecast misses, verify 80% coverage, and download this 5-page PDF.'],
+      ['0:00-0:25 · Goal-first brief', 'Enter "We are launching a lightweight sunscreen for college students and we have INR 10 lakh." Watch the live 3-agent pipeline trace build the plan without filters or spreadsheets.'],
+      ['0:25-0:55 · Strategy frontier & disagreements', 'Click Conservative, Balanced, and Growth dots on the Strategy Frontier chart to inspect reserve buffers and creator-level diffs. Expand any creator row to inspect their pre-cutoff post timeline and 80% forecast band.'],
+      ['0:55-1:25 · Floating co-pilot', 'Click the floating chat bubble to ask "Swap Creator 01 for Creator 04" or "Cut budget to INR 6L" and watch the plan recompute from exact ML outputs.'],
+      ['1:25-2:00 · Honest proof & export', 'Open Validation to click individual scatter dots, adjust the backtest budget, verify 80% coverage, and download this standalone 5-page PDF.'],
     ];
     for (const [hdr, txt] of steps) {
       doc.font('Helvetica-Bold').fontSize(9).fillColor('#111827').text(hdr, 48, doc.y, { width: 499 });

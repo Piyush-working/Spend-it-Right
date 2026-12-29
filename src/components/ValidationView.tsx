@@ -1,8 +1,14 @@
 import { useMemo, useState } from 'react';
-import { Loader2, Play } from 'lucide-react';
+import { Loader2, Play, X } from 'lucide-react';
 import type { ContentFormat, EngineSnapshot, ValidationMetrics } from '../../shared/types';
 import { formatInr, formatInrCompact, formatSignedPct, formatViews } from '../lib/format';
-import { CalibrationScatterChart, CalibrationTargetGauge, ModelMaeBarChart } from './Charts';
+import {
+  BacktestCompareChart,
+  CalibrationCoverageBars,
+  CalibrationScatterChart,
+  CalibrationTargetGauge,
+  ModelMaeBarChart,
+} from './Charts';
 
 interface ValidationViewProps {
   snapshot: EngineSnapshot;
@@ -20,6 +26,7 @@ export function ValidationView({ snapshot, onSnapshotUpdated }: ValidationViewPr
   // Interactive Validation states so the page responds meaningfully to exploration
   const [selectedFormat, setSelectedFormat] = useState<'all' | ContentFormat>('all');
   const [outcomeFilter, setOutcomeFilter] = useState<'all' | 'inside' | 'below' | 'above'>('all');
+  const [selectedPost, setSelectedPost] = useState<ValidationMetrics['scatterSample'][number] | null>(null);
   const [btBudget, setBtBudget] = useState<number>(validation.backtest.budgetInr);
   const [dynamicBacktest, setDynamicBacktest] = useState<ValidationMetrics['backtest'] | null>(null);
   const [loadingBt, setLoadingBt] = useState(false);
@@ -298,8 +305,66 @@ export function ValidationView({ snapshot, onSnapshotUpdated }: ValidationViewPr
         </div>
 
         <div className="mt-6 grid gap-8 lg:grid-cols-12">
-          <div className="lg:col-span-7 rounded-xl border border-[#E2E5E0] bg-white p-5">
-            <CalibrationScatterChart sample={filteredSample} />
+          <div className="lg:col-span-7 space-y-4">
+            <div className="rounded-xl border border-[#E2E5E0] bg-white p-5">
+              <CalibrationScatterChart
+                sample={filteredSample}
+                selectedPostId={selectedPost?.postId}
+                onSelectPost={(p) => setSelectedPost(p)}
+              />
+            </div>
+
+            {selectedPost && (
+              <div className="rounded-xl border border-[#DCE1DA] bg-white p-4 text-xs card-elevated animate-rise">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <p className="font-semibold text-[#111827]">
+                      {selectedPost.creatorLabel} · {selectedPost.postDate} ·{' '}
+                      <span className="capitalize font-normal text-[#4B5563]">{selectedPost.format}</span>
+                      {selectedPost.isSponsored && (
+                        <span className="ml-2 rounded bg-[#F1F3F0] px-1.5 py-0.5 text-[10px] font-medium text-[#4B5563]">
+                          Sponsored
+                        </span>
+                      )}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-[#6B7280]">
+                      {selectedPost.covered ? 'Inside 80% conformal prediction band' : 'Outside 80% prediction band'} · Topic trend{' '}
+                      {formatSignedPct(selectedPost.trendGrowthPct)}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Close post inspector"
+                    onClick={() => setSelectedPost(null)}
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[#6B7280] hover:bg-[#F1F3F0] hover:text-[#111827]"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+                <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-3 border-t border-[#ECEFED] pt-3 font-mono tabular-nums">
+                  <div>
+                    <p className="font-sans text-[10.5px] text-[#6B7280]">Actual views</p>
+                    <p className="mt-0.5 text-sm font-medium text-[#111827]">{formatViews(selectedPost.actualViews)}</p>
+                  </div>
+                  <div>
+                    <p className="font-sans text-[10.5px] text-[#6B7280]">Predicted (80%)</p>
+                    <p className="mt-0.5 text-sm text-[#374151]">
+                      {formatViews(selectedPost.predictedLow)}–{formatViews(selectedPost.predictedHigh)}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="font-sans text-[10.5px] text-[#6B7280]">Recent avg</p>
+                    <p className="mt-0.5 text-sm text-[#4B5563]">{formatViews(selectedPost.recentAvgViews)}</p>
+                  </div>
+                  <div>
+                    <p className="font-sans text-[10.5px] text-[#6B7280]">Model error</p>
+                    <p className={`mt-0.5 text-sm font-medium ${selectedPost.covered ? 'text-[#0F5132]' : 'text-[#991B1B]'}`}>
+                      {formatSignedPct(selectedPost.errorPct)}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="lg:col-span-5 space-y-5">
@@ -327,32 +392,26 @@ export function ValidationView({ snapshot, onSnapshotUpdated }: ValidationViewPr
               </div>
             </div>
 
-            <div className="overflow-hidden rounded-xl border border-[#E2E5E0] bg-white">
-              <table className="w-full border-collapse text-left text-xs">
-                <thead>
-                  <tr className="border-b border-[#E2E5E0] bg-[#FAFBF9] text-[#4B5563]">
-                    <th className="py-2.5 pl-4 pr-2 font-medium">Format / History tier</th>
-                    <th className="py-2.5 px-2 text-right font-medium">n</th>
-                    <th className="py-2.5 pl-2 pr-4 text-right font-medium">Coverage</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#ECEFED] font-mono tabular-nums">
-                  {validation.calibration.bySampleTier.map((t) => (
-                    <tr key={t.tier} className="bg-[#FAFBF9]/60">
-                      <td className="py-2.5 pl-4 pr-2 font-sans text-[#111827] font-medium">{t.tier}</td>
-                      <td className="py-2.5 px-2 text-right text-[#4B5563]">{t.count}</td>
-                      <td className="py-2.5 pl-2 pr-4 text-right text-[#0F5132]">{t.coveragePct}%</td>
-                    </tr>
-                  ))}
-                  {validation.calibration.byFormat.map((f) => (
-                    <tr key={f.format} className={selectedFormat === f.format ? 'bg-[#ECF4EF]/50' : ''}>
-                      <td className="py-2.5 pl-4 pr-2 font-sans capitalize text-[#374151]">{f.format}</td>
-                      <td className="py-2.5 px-2 text-right text-[#6B7280]">{f.count}</td>
-                      <td className="py-2.5 pl-2 pr-4 text-right text-[#111827]">{f.coveragePct}%</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            <div className="rounded-xl border border-[#E2E5E0] bg-white p-5">
+              <div className="mb-3 flex items-baseline justify-between gap-2">
+                <p className="text-xs font-semibold text-[#111827]">Coverage by history tier &amp; format</p>
+                <span className="font-mono text-[10px] text-[#6B7280]">Tick = 80%</span>
+              </div>
+              <CalibrationCoverageBars
+                items={[
+                  ...validation.calibration.bySampleTier.map((t) => ({
+                    label: t.tier,
+                    count: t.count,
+                    coveragePct: t.coveragePct,
+                    highlight: true,
+                  })),
+                  ...validation.calibration.byFormat.map((f) => ({
+                    label: f.format,
+                    count: f.count,
+                    coveragePct: f.coveragePct,
+                  })),
+                ]}
+              />
             </div>
           </div>
         </div>
@@ -386,6 +445,10 @@ export function ValidationView({ snapshot, onSnapshotUpdated }: ValidationViewPr
               </button>
             ))}
           </div>
+        </div>
+
+        <div className="mt-5 rounded-xl border border-[#E2E5E0] bg-white p-5 sm:p-6">
+          <BacktestCompareChart backtest={bt} />
         </div>
 
         <div className="mt-5 grid gap-5 md:grid-cols-2">

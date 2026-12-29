@@ -81,3 +81,38 @@ export function exportPlanToCsv(plan: CampaignPlan) {
 export function exportPlanToJson(plan: CampaignPlan) {
   downloadTextFile(`${plan.planId.toLowerCase()}_snapshot.json`, JSON.stringify(plan, null, 2), 'application/json');
 }
+
+export function formatPlanBriefText(plan: CampaignPlan): string {
+  const mult =
+    plan.vsMostFollowed.mostFollowed.predictedViewsPoint > 0
+      ? (plan.totals.viewsPoint / plan.vsMostFollowed.mostFollowed.predictedViewsPoint).toFixed(1)
+      : null;
+
+  const lines = [
+    `Spend It Right — ${plan.planId} (${plan.intent.riskTolerance.toUpperCase()})`,
+    `Goal: "${plan.intent.summary}"`,
+    `Budget: ${formatInr(plan.totals.allocatedInr)} allocated of ${formatInr(plan.totals.budgetInr)} (${formatInr(plan.totals.reserveInr)} reserve) · ${plan.totals.creatorCount} creators · ${plan.totals.totalPosts} posts`,
+    `80% Projected Views: ${formatViews(plan.totals.viewsLow)} – ${formatViews(plan.totals.viewsHigh)} (mid ${formatViews(plan.totals.viewsPoint)})`,
+    `Projected Engagements: ${formatViews(plan.totals.engLow)} – ${formatViews(plan.totals.engHigh)} (mid ${formatViews(plan.totals.engPoint)})`,
+    `Blended Cost / 1K Views: ${formatInr(plan.totals.costPer1kViewsPoint)}${mult ? ` (${mult}× views vs most-followed baseline)` : ''}`,
+    '',
+    'Selected Creators (anonymized):',
+    ...plan.selected.map(
+      (s) =>
+        `• ${s.creatorLabel} (${s.recommendedFormat}, ${s.postsBooked} post${s.postsBooked > 1 ? 's' : ''}) — ${formatInrCompact(s.totalSpendInr)} · ${formatViews(s.predViewsLow)}–${formatViews(s.predViewsHigh)} views · ${s.auditStatus === 'clear' ? 'Clear' : 'Verify before booking'}`
+    ),
+  ];
+
+  if (plan.disagreements.length > 0) {
+    lines.push('', `Open Pre-Booking Checks (${plan.disagreements.length}):`);
+    for (const d of plan.disagreements) {
+      lines.push(`• ${d.creatorLabel}: ${d.currentResolution} (${d.auditorView})`);
+    }
+  }
+
+  lines.push(
+    '',
+    `Note: Simulated INR rate cards labeled. Cutoff ${plan.cutoffDate}. Audit flags are checks before booking, never accusations.`
+  );
+  return lines.join('\n');
+}

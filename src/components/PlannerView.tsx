@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -11,6 +11,9 @@ import {
   Download,
   FileText,
   Loader2,
+  Minus,
+  Pin,
+  Plus,
   RotateCcw,
   Send,
   X,
@@ -19,8 +22,10 @@ import type {
   CampaignIntent,
   CampaignPlan,
   CopilotTurn,
+  CreatorHistoryResponse,
   DisagreementPolicy,
   EngineSnapshot,
+  FrontierPoint,
   PlanDisagreement,
 } from '../../shared/types';
 import {
@@ -28,10 +33,18 @@ import {
   exportPlanToJson,
   formatInr,
   formatInrCompact,
+  formatPlanBriefText,
   formatSignedPct,
   formatViews,
 } from '../lib/format';
-import { BudgetAllocationBar, CalibrationTargetGauge, IntervalBar, Sparkline } from './Charts';
+import {
+  BudgetAllocationBar,
+  CalibrationTargetGauge,
+  CreatorHistoryChart,
+  IntervalBar,
+  PortfolioFrontierChart,
+  Sparkline,
+} from './Charts';
 
 const SAMPLE_BRIEFS = [
   {
@@ -51,8 +64,9 @@ const SAMPLE_BRIEFS = [
 const QUICK_PUSHBACKS = [
   'Cut the budget to ₹6,00,000',
   'Why not Creator 01?',
-  'Hold any creator with audit checks',
-  'Why is Creator 05 capped?',
+  'Swap Creator 01 for Creator 04',
+  'Compare postures',
+  'What are the rising topics?',
 ];
 
 const POLICY_OPTIONS: Array<{ value: DisagreementPolicy; label: string }> = [
@@ -62,10 +76,18 @@ const POLICY_OPTIONS: Array<{ value: DisagreementPolicy; label: string }> = [
   { value: 'exclude', label: 'Exclude' },
 ];
 
+const TRACE_STEPS = [
+  'Trend Scout forecasting 8 topics (damped Holt)',
+  'Influencer Intel scoring creators with 80% conformal ranges',
+  'Campaign Auditor running MAD outlier checks',
+  'Arbitrating disagreements into one budget plan',
+];
+
 interface PlannerViewProps {
   snapshot: EngineSnapshot;
   plan: CampaignPlan | null;
   previousPlan: CampaignPlan | null;
+  isPlanAPinned: boolean;
   turns: CopilotTurn[];
   aiWarning?: string;
   approvedAt: string | null;
@@ -76,6 +98,7 @@ interface PlannerViewProps {
   onReplanDirect: (patch: Partial<CampaignIntent>, noteText?: string) => void;
   onFollowup: (message: string) => void;
   onPinPlanA: () => void;
+  onUnpinPlanA: () => void;
   onRevertPlan: () => void;
   onApprovePlan: () => void;
   onResetBrief: () => void;
@@ -87,6 +110,7 @@ export function PlannerView({
   snapshot,
   plan,
   previousPlan,
+  isPlanAPinned,
   turns,
   aiWarning,
   approvedAt,
@@ -97,6 +121,7 @@ export function PlannerView({
   onReplanDirect,
   onFollowup,
   onPinPlanA,
+  onUnpinPlanA,
   onRevertPlan,
   onApprovePlan,
   onResetBrief,
@@ -111,6 +136,145 @@ export function PlannerView({
   const [activeBrief, setActiveBrief] = useState<PlanDisagreement | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [chatOpen, setChatOpen] = useState(false);
+  const [seenTurnCount, setSeenTurnCount] = useState(turns.length);
+  const [traceStage, setTraceStage] = useState(0);
+
+  // Interactive frontier & creator history cache
+  const [frontierPoints, setFrontierPoints] = useState<FrontierPoint[]>([]);
+  const [historyCache, setHistoryCache] = useState<Record<string, CreatorHistoryResponse>>({});
+  const [loadingHistoryId, setLoadingHistoryId] = useState<string | null>(null);
+
+  // Smooth debounced budget slider value
+  const [draftBudget, setDraftBudget] = useState<number>(plan?.intent.budgetInr ?? 1000000);
+  const budgetDebounceRef = useRef<number | null>(null);
+  const chatScrollRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (plan) setDraftBudget(plan.intent.budgetInr);
+  }, [plan?.intent.budgetInr]);
+
+  useEffect(() => {
+    return () => {
+      if (budgetDebounceRef.current) window.clearTimeout(budgetDebounceRef.current);
+    };
+  }, []);
+
+  // Animate 4-step pipeline trace during plan creation
+  useEffect(() => {
+    if (!isCreating) {
+      setTraceStage(0);
+      return;
+    }
+    setTraceStage(1);
+    const t1 = window.setTimeout(() => setTraceStage(2), 180);
+    const t2 = window.setTimeout(() => setTraceStage(3), 380);
+    const t3 = window.setTimeout(() => setTraceStage(4), 560);
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+      window.clearTimeout(t3);
+    };
+  }, [isCreating]);
+
+  // Load interactive Risk/Reward Strategy Frontier whenever intent budget/topics/policy change
+  const frontierKey = plan
+    ? `${plan.intent.budgetInr}|${plan.intent.objective}|${plan.intent.disagreementPolicy}|${plan.intent.inferredTopics.join(',')}|${(plan.intent.excludedCreatorIds || []).join(',')}|${(plan.intent.pinnedCreatorIds || []).join(',')}|${snapshot.postCount}`
+    : '';
+
+  useEffect(() => {
+    if (!plan) {
+      setFrontierPoints([]);
+      return;
+    }
+    const ctrl = new AbortController();
+    fetch('/api/plan/frontier', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ intent: plan.intent }),
+      signal: ctrl.signal,
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.points) setFrontierPoints(data.points as FrontierPoint[]);
+      })
+      .catch(() => {
+        // Ignore aborted requests
+      });
+    return () => ctrl.abort();
+  }, [frontierKey]);
+
+  // Reset cached creator history if dataset changes
+  useEffect(() => {
+    setHistoryCache({});
+  }, [snapshot.postCount, snapshot.cutoffDate]);
+
+  // Lazy-fetch pre-cutoff history when manager expands a creator row
+  useEffect(() => {
+    if (!expandedCreatorId || historyCache[expandedCreatorId]) return;
+    let active = true;
+    setLoadingHistoryId(expandedCreatorId);
+    fetch(`/api/creators/${encodeURIComponent(expandedCreatorId)}/history`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && data?.history) {
+          setHistoryCache((prev) => ({ ...prev, [expandedCreatorId]: data.history as CreatorHistoryResponse }));
+        }
+      })
+      .finally(() => {
+        if (active) setLoadingHistoryId((curr) => (curr === expandedCreatorId ? null : curr));
+      });
+    return () => {
+      active = false;
+    };
+  }, [expandedCreatorId, historyCache]);
+
+  // Auto-scroll Co-Pilot messages & track unread count
+  useEffect(() => {
+    if (chatOpen) {
+      setSeenTurnCount(turns.length);
+      chatScrollRef.current?.scrollTo({ top: chatScrollRef.current.scrollHeight, behavior: 'smooth' });
+    }
+  }, [chatOpen, turns.length, isReplying]);
+
+  // Keyboard shortcut: Esc closes open modal/chat drawer
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (activeBrief) setActiveBrief(null);
+        else if (chatOpen) setChatOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeBrief, chatOpen]);
+
+  const unreadCount = chatOpen ? 0 : Math.max(0, turns.length - seenTurnCount);
+
+  const handleBudgetSliderChange = (nextVal: number) => {
+    setDraftBudget(nextVal);
+    if (budgetDebounceRef.current) window.clearTimeout(budgetDebounceRef.current);
+    budgetDebounceRef.current = window.setTimeout(() => {
+      onReplanDirect({ budgetInr: nextVal });
+    }, 160);
+  };
+
+  const handleAdjustCreatorPosts = (creatorId: string, creatorLabel: string, nextCount: number) => {
+    if (!plan) return;
+    const safeCount = Math.max(0, Math.min(4, nextCount));
+    const nextManual = { ...(plan.intent.manualPostCounts || {}), [creatorId]: safeCount };
+    onReplanDirect(
+      {
+        manualPostCounts: nextManual,
+        excludedCreatorIds:
+          safeCount === 0
+            ? Array.from(new Set([...(plan.intent.excludedCreatorIds || []), creatorId]))
+            : (plan.intent.excludedCreatorIds || []).filter((id) => id !== creatorId),
+      },
+      safeCount === 0
+        ? `Removed ${creatorLabel} from the plan.`
+        : `Adjusted ${creatorLabel} to ${safeCount} post${safeCount === 1 ? '' : 's'}.`
+    );
+  };
 
   const handleCopyText = async (text: string, id: string) => {
     try {
@@ -201,6 +365,37 @@ export function PlannerView({
                   </button>
                 </div>
 
+                {isCreating && (
+                  <div className="mt-4 rounded-xl border border-[#DCE1DA] bg-[#FAFBF9] p-3.5 space-y-2">
+                    {TRACE_STEPS.map((step, idx) => {
+                      const done = traceStage > idx + 1;
+                      const active = traceStage === idx + 1;
+                      return (
+                        <div key={step} className="flex items-center gap-2.5 text-xs">
+                          <span
+                            className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full ${
+                              done
+                                ? 'bg-[#0F5132] text-white'
+                                : active
+                                  ? 'border border-[#0F5132] bg-[#ECF4EF] text-[#0F5132]'
+                                  : 'border border-[#CBD1C9] bg-white'
+                            }`}
+                          >
+                            {done ? (
+                              <Check className="h-2.5 w-2.5" />
+                            ) : active ? (
+                              <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                            ) : null}
+                          </span>
+                          <span className={done || active ? 'text-[#111827] font-medium' : 'text-[#6B7280]'}>
+                            {step}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
                 {errorMsg && (
                   <p className="mt-3 rounded-lg border border-[#F5C6C6] bg-[#FDF2F2] px-3 py-2 text-sm text-[#991B1B]">
                     {errorMsg}
@@ -274,20 +469,24 @@ export function PlannerView({
                 <div>
                   <p className="text-[11px] text-[#6B7280]">Backtest vs most-followed</p>
                   <p className="mt-1 font-mono text-xl font-medium tabular-nums text-[#0F5132]">
-                    {bt.mostFollowed.realizedViews > 0
+                    {bt.viewsGainPct >= 0 && bt.mostFollowed.realizedViews > 0
                       ? `${(bt.spendItRight.realizedViews / bt.mostFollowed.realizedViews).toFixed(1)}× views`
-                      : formatSignedPct(bt.viewsGainPct)}
+                      : `${bt.cpmReductionPct}% lower CPM`}
                   </p>
                   <p className="text-[11px] text-[#4B5563]">
-                    {formatViews(bt.spendItRight.realizedViews)} vs {formatViews(bt.mostFollowed.realizedViews)}
+                    {bt.viewsGainPct >= 0
+                      ? `${formatViews(bt.spendItRight.realizedViews)} vs ${formatViews(bt.mostFollowed.realizedViews)}`
+                      : `${formatInr(bt.spendItRight.costPer1kViews)} vs ${formatInr(bt.mostFollowed.costPer1kViews)}`}
                   </p>
                 </div>
                 <div>
-                  <p className="text-[11px] text-[#6B7280]">Cost efficiency gain</p>
+                  <p className="text-[11px] text-[#6B7280]">Test-set MAE vs heuristic</p>
                   <p className="mt-1 font-mono text-xl font-medium tabular-nums text-[#111827]">
-                    {bt.cpmReductionPct}%
+                    {formatViews(snapshot.validation.modelComparison[0]?.maeViews || 0)}
                   </p>
-                  <p className="text-[11px] text-[#4B5563]">lower CPM at {formatInrCompact(bt.budgetInr)}</p>
+                  <p className="text-[11px] text-[#4B5563]">
+                    vs {formatViews(snapshot.validation.modelComparison[1]?.maeViews || 0)} recent avg
+                  </p>
                 </div>
               </div>
 
@@ -440,6 +639,23 @@ export function PlannerView({
           </button>
           <button
             type="button"
+            onClick={() => handleCopyText(formatPlanBriefText(plan), 'exec-brief')}
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#E2E5E0] bg-white px-3.5 py-2 text-xs font-medium text-[#111827] transition-colors hover:border-[#0F5132] hover:text-[#0F5132] whitespace-nowrap"
+          >
+            {copiedId === 'exec-brief' ? (
+              <>
+                <Check className="h-3.5 w-3.5 text-[#0F5132]" />
+                Copied brief
+              </>
+            ) : (
+              <>
+                <Copy className="h-3.5 w-3.5" />
+                Copy brief
+              </>
+            )}
+          </button>
+          <button
+            type="button"
             onClick={() => exportPlanToCsv(plan)}
             className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#E2E5E0] bg-white px-3.5 py-2 text-xs font-medium text-[#111827] transition-colors hover:border-[#CBD1C9] whitespace-nowrap"
           >
@@ -525,6 +741,60 @@ export function PlannerView({
         </div>
       </div>
 
+      {/* 3-Agent Live Verdict Strip */}
+      {(() => {
+        const bookedTopicIds = Array.from(new Set(plan.selected.map((s) => s.topicId)));
+        const bookedTrends = snapshot.trends.filter((t) => bookedTopicIds.includes(t.topicId));
+        const avgTrendGrowth =
+          bookedTrends.length > 0
+            ? bookedTrends.reduce((sum, t) => sum + t.forecastGrowthPct, 0) / bookedTrends.length
+            : 0;
+        const lowSampleCount = plan.selected.filter((s) => s.comparableFormatPosts < 7).length;
+        const clearCount = plan.selected.filter((s) => s.auditStatus === 'clear').length;
+        const verifyCount = plan.selected.filter((s) => s.auditStatus !== 'clear').length;
+        const heldFlaggedCount = plan.skipped.filter((s) => s.auditStatus === 'flag').length;
+
+        return (
+          <div className="mt-5 grid gap-3 sm:grid-cols-3">
+            <div className="rounded-xl border border-[#E2E5E0] bg-white px-4 py-3 flex items-baseline justify-between gap-3">
+              <div className="min-w-0">
+                <p className="font-mono text-[10.5px] uppercase tracking-[0.04em] text-[#0F5132]">01 · Trend Scout</p>
+                <p className="mt-0.5 text-xs text-[#374151] truncate">
+                  {bookedTrends.map((t) => t.shortLabel).slice(0, 2).join(', ') || 'Matched topics'}
+                </p>
+              </div>
+              <span className="font-mono text-sm font-medium tabular-nums text-[#0F5132] shrink-0">
+                {formatSignedPct(avgTrendGrowth)} avg
+              </span>
+            </div>
+
+            <div className="rounded-xl border border-[#E2E5E0] bg-white px-4 py-3 flex items-baseline justify-between gap-3">
+              <div className="min-w-0">
+                <p className="font-mono text-[10.5px] uppercase tracking-[0.04em] text-[#0F5132]">02 · Influencer Intel</p>
+                <p className="mt-0.5 text-xs text-[#374151] truncate">
+                  {snapshot.validation.calibration.empiricalCoveragePct}% coverage · {lowSampleCount} emerging
+                </p>
+              </div>
+              <span className="font-mono text-sm font-medium tabular-nums text-[#111827] shrink-0">
+                {formatSignedPct(plan.totals.weightedLiftPct)} lift
+              </span>
+            </div>
+
+            <div className="rounded-xl border border-[#E2E5E0] bg-white px-4 py-3 flex items-baseline justify-between gap-3">
+              <div className="min-w-0">
+                <p className="font-mono text-[10.5px] uppercase tracking-[0.04em] text-[#92400E]">03 · Campaign Auditor</p>
+                <p className="mt-0.5 text-xs text-[#374151] truncate">
+                  {clearCount} clear · {verifyCount} pilot check · {heldFlaggedCount} held
+                </p>
+              </div>
+              <span className={`font-mono text-sm font-medium tabular-nums shrink-0 ${verifyCount > 0 ? 'text-[#92400E]' : 'text-[#0F5132]'}`}>
+                {verifyCount > 0 ? `${verifyCount} verify` : 'All clear'}
+              </span>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Plan A vs Plan B Side-by-Side Comparison (shows rich creator-level shifts whenever plans differ) */}
       {previousPlan && previousPlan.planId !== plan.planId && (() => {
         const delta = plan.planDelta;
@@ -545,18 +815,34 @@ export function PlannerView({
                 <span>
                   Compare Plan A ({previousPlan.intent.riskTolerance}) vs Plan B ({plan.intent.riskTolerance})
                 </span>
+                {isPlanAPinned && (
+                  <span className="inline-flex items-center gap-1 rounded bg-[#ECF4EF] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#0F5132]">
+                    <Pin className="h-2.5 w-2.5" />
+                    Pinned
+                  </span>
+                )}
                 {showCompare ? (
                   <ChevronUp className="h-3.5 w-3.5 text-[#6B7280]" />
                 ) : (
                   <ChevronDown className="h-3.5 w-3.5 text-[#6B7280]" />
                 )}
               </button>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {isPlanAPinned && (
+                  <button
+                    type="button"
+                    onClick={onUnpinPlanA}
+                    className="inline-flex min-h-[34px] items-center rounded-lg border border-[#E2E5E0] bg-white px-3 py-1.5 text-xs font-medium text-[#6B7280] transition-colors hover:text-[#111827] whitespace-nowrap"
+                  >
+                    Unpin
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={onPinPlanA}
-                  className="inline-flex min-h-[34px] items-center rounded-lg border border-[#E2E5E0] bg-white px-3 py-1.5 text-xs font-medium text-[#4B5563] transition-colors hover:border-[#0F5132] hover:text-[#0F5132] whitespace-nowrap"
+                  className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[#E2E5E0] bg-white px-3 py-1.5 text-xs font-medium text-[#4B5563] transition-colors hover:border-[#0F5132] hover:text-[#0F5132] whitespace-nowrap"
                 >
+                  <Pin className="h-3 w-3" />
                   Save active as Plan A
                 </button>
                 <button
@@ -881,7 +1167,7 @@ export function PlannerView({
                     </button>
 
                     {isOpen && (
-                      <div className="border-t border-[#ECEFED] bg-[#FAFBF9] px-4 py-3.5 text-xs leading-relaxed text-[#374151] space-y-2.5">
+                      <div className="border-t border-[#ECEFED] bg-[#FAFBF9] px-4 py-3.5 text-xs leading-relaxed text-[#374151] space-y-3">
                         <p><span className="font-medium text-[#111827]">Why back:</span> {row.rationale}</p>
                         <p className="text-[#4B5563]"><span className="font-medium text-[#111827]">Uncertainty:</span> {row.uncertaintyNote}</p>
                         {row.shoppableFit && (
@@ -892,10 +1178,44 @@ export function PlannerView({
                         {row.arbitrationAction && (
                           <p className="font-medium text-[#92400E]">Arbitration: {row.arbitrationAction}</p>
                         )}
-                        <div className="flex items-center justify-between pt-1">
-                          <span className="font-mono text-[11px] tabular-nums text-[#6B7280]">
-                            Fee {formatInrCompact(row.unitFeeInr)}/post
-                          </span>
+
+                        <div className="rounded-lg border border-[#E2E5E0] bg-white p-3">
+                          <p className="mb-1.5 text-[11px] font-medium text-[#111827]">
+                            Pre-cutoff post history &amp; 80% forecast
+                          </p>
+                          {loadingHistoryId === row.creatorId ? (
+                            <div className="flex h-24 items-center justify-center gap-2 text-[11px] text-[#6B7280]">
+                              <Loader2 className="h-3.5 w-3.5 animate-spin text-[#0F5132]" />
+                              Loading timeline…
+                            </div>
+                          ) : historyCache[row.creatorId] ? (
+                            <CreatorHistoryChart history={historyCache[row.creatorId]} />
+                          ) : null}
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                          <div className="inline-flex items-center gap-1 rounded-lg border border-[#E2E5E0] bg-white p-0.5">
+                            <button
+                              type="button"
+                              aria-label={`Decrease posts for ${row.creatorLabel}`}
+                              onClick={() => handleAdjustCreatorPosts(row.creatorId, row.creatorLabel, row.postsBooked - 1)}
+                              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[#374151] hover:bg-[#F1F3F0]"
+                            >
+                              <Minus className="h-3.5 w-3.5" />
+                            </button>
+                            <span className="px-2 font-mono text-[11px] tabular-nums text-[#111827]">
+                              {row.postsBooked} post{row.postsBooked > 1 ? 's' : ''}
+                            </span>
+                            <button
+                              type="button"
+                              aria-label={`Increase posts for ${row.creatorLabel}`}
+                              disabled={row.postsBooked >= 4 || plan.totals.reserveInr < row.unitFeeInr}
+                              onClick={() => handleAdjustCreatorPosts(row.creatorId, row.creatorLabel, row.postsBooked + 1)}
+                              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[#374151] hover:bg-[#F1F3F0] disabled:opacity-35"
+                            >
+                              <Plus className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
                           <button
                             type="button"
                             onClick={() =>
@@ -909,7 +1229,7 @@ export function PlannerView({
                                 `Removed ${row.creatorLabel} from the plan.`
                               )
                             }
-                            className="min-h-[38px] rounded-lg border border-[#E2E5E0] bg-white px-3 py-1.5 text-xs font-medium text-[#991B1B]"
+                            className="min-h-[34px] rounded-lg border border-[#E2E5E0] bg-white px-3 py-1.5 text-xs font-medium text-[#991B1B]"
                           >
                             Exclude {row.creatorLabel}
                           </button>
@@ -993,49 +1313,100 @@ export function PlannerView({
                         {isOpen && (
                           <tr className="bg-[#FAFBF9]">
                             <td colSpan={7} className="px-5 py-4 text-sm text-[#374151]">
-                              <div className="grid gap-4 md:grid-cols-12">
-                                <div className="md:col-span-8 space-y-2">
-                                  <p className="leading-relaxed">
-                                    <span className="font-medium text-[#111827]">Why back:</span> {row.rationale}
-                                  </p>
-                                  <p className="text-xs leading-relaxed text-[#4B5563]">
-                                    <span className="font-medium text-[#111827]">Uncertainty & checks:</span> {row.uncertaintyNote}
-                                  </p>
-                                  {row.shoppableFit && (
-                                    <p className="text-xs leading-relaxed text-[#0F5132]">
-                                      <span className="font-medium">Shoppable / content-rights fit:</span> {row.shoppableFit}
+                              <div className="space-y-4">
+                                <div className="grid gap-4 md:grid-cols-12">
+                                  <div className="md:col-span-8 space-y-2">
+                                    <p className="leading-relaxed">
+                                      <span className="font-medium text-[#111827]">Why back:</span> {row.rationale}
                                     </p>
-                                  )}
-                                  {row.arbitrationAction && (
-                                    <p className="text-xs font-medium text-[#92400E]">
-                                      Arbitration applied: {row.arbitrationAction}
+                                    <p className="text-xs leading-relaxed text-[#4B5563]">
+                                      <span className="font-medium text-[#111827]">Uncertainty &amp; checks:</span> {row.uncertaintyNote}
                                     </p>
-                                  )}
-                                </div>
-                                <div className="md:col-span-4 flex flex-col justify-between gap-3 md:items-end md:text-right">
-                                  <div className="font-mono text-xs tabular-nums text-[#4B5563]">
-                                    Simulated fee: {formatInr(row.unitFeeInr)} / post
-                                    <br />
-                                    Expected engagements: {formatViews(row.predEngLow)}–{formatViews(row.predEngHigh)}
+                                    {row.shoppableFit && (
+                                      <p className="text-xs leading-relaxed text-[#0F5132]">
+                                        <span className="font-medium">Shoppable / content-rights fit:</span> {row.shoppableFit}
+                                      </p>
+                                    )}
+                                    {row.arbitrationAction && (
+                                      <p className="text-xs font-medium text-[#92400E]">
+                                        Arbitration applied: {row.arbitrationAction}
+                                      </p>
+                                    )}
                                   </div>
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      onReplanDirect(
-                                        {
-                                          excludedCreatorIds: Array.from(
-                                            new Set([...(plan.intent.excludedCreatorIds || []), row.creatorId])
-                                          ),
-                                          pinnedCreatorIds: (plan.intent.pinnedCreatorIds || []).filter((id) => id !== row.creatorId),
-                                        },
-                                        `Removed ${row.creatorLabel} from the plan.`
-                                      );
-                                    }}
-                                    className="rounded-lg border border-[#E2E5E0] bg-white px-3 py-1.5 text-xs font-medium text-[#991B1B] transition-colors hover:border-[#F5C6C6] hover:bg-[#FDF2F2] whitespace-nowrap"
-                                  >
-                                    Exclude {row.creatorLabel}
-                                  </button>
+                                  <div className="md:col-span-4 flex flex-col justify-between gap-3 md:items-end md:text-right">
+                                    <div className="font-mono text-xs tabular-nums text-[#4B5563]">
+                                      Simulated fee: {formatInr(row.unitFeeInr)} / post
+                                      <br />
+                                      Expected engagements: {formatViews(row.predEngLow)}–{formatViews(row.predEngHigh)}
+                                    </div>
+                                    <div className="flex items-center gap-2">
+                                      <div className="inline-flex items-center gap-0.5 rounded-lg border border-[#E2E5E0] bg-white p-0.5">
+                                        <button
+                                          type="button"
+                                          aria-label={`Decrease posts for ${row.creatorLabel}`}
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            handleAdjustCreatorPosts(row.creatorId, row.creatorLabel, row.postsBooked - 1);
+                                          }}
+                                          className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[#374151] hover:bg-[#F1F3F0]"
+                                        >
+                                          <Minus className="h-3.5 w-3.5" />
+                                        </button>
+                                        <span className="px-2 font-mono text-[11px] tabular-nums text-[#111827]">
+                                          {row.postsBooked} slot{row.postsBooked > 1 ? 's' : ''}
+                                        </span>
+                                        <button
+                                          type="button"
+                                          aria-label={`Increase posts for ${row.creatorLabel}`}
+                                          disabled={row.postsBooked >= 4 || plan.totals.reserveInr < row.unitFeeInr}
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            handleAdjustCreatorPosts(row.creatorId, row.creatorLabel, row.postsBooked + 1);
+                                          }}
+                                          className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[#374151] hover:bg-[#F1F3F0] disabled:opacity-35"
+                                        >
+                                          <Plus className="h-3.5 w-3.5" />
+                                        </button>
+                                      </div>
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          onReplanDirect(
+                                            {
+                                              excludedCreatorIds: Array.from(
+                                                new Set([...(plan.intent.excludedCreatorIds || []), row.creatorId])
+                                              ),
+                                              pinnedCreatorIds: (plan.intent.pinnedCreatorIds || []).filter((id) => id !== row.creatorId),
+                                            },
+                                            `Removed ${row.creatorLabel} from the plan.`
+                                          );
+                                        }}
+                                        className="rounded-lg border border-[#E2E5E0] bg-white px-3 py-1.5 text-xs font-medium text-[#991B1B] transition-colors hover:border-[#F5C6C6] hover:bg-[#FDF2F2] whitespace-nowrap"
+                                      >
+                                        Exclude
+                                      </button>
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <div className="rounded-xl border border-[#E2E5E0] bg-white p-4">
+                                  <div className="mb-2 flex items-baseline justify-between gap-2">
+                                    <p className="text-xs font-semibold text-[#111827]">
+                                      Pre-cutoff post history &amp; 80% conformal forecast
+                                    </p>
+                                    <span className="font-mono text-[11px] tabular-nums text-[#6B7280]">
+                                      Cutoff {snapshot.cutoffDate}
+                                    </span>
+                                  </div>
+                                  {loadingHistoryId === row.creatorId ? (
+                                    <div className="flex h-32 items-center justify-center gap-2 text-xs text-[#6B7280]">
+                                      <Loader2 className="h-4 w-4 animate-spin text-[#0F5132]" />
+                                      Loading anonymized post timeline…
+                                    </div>
+                                  ) : historyCache[row.creatorId] ? (
+                                    <CreatorHistoryChart history={historyCache[row.creatorId]} />
+                                  ) : null}
                                 </div>
                               </div>
                             </td>
@@ -1180,7 +1551,7 @@ export function PlannerView({
             <div className="flex items-baseline justify-between">
               <h2 className="text-sm font-semibold text-[#111827]">Adjust budget or posture</h2>
               <span className="font-mono text-sm font-medium tabular-nums text-[#0F5132]">
-                {formatInrCompact(plan.intent.budgetInr)}
+                {formatInrCompact(draftBudget)}
               </span>
             </div>
             <input
@@ -1188,8 +1559,8 @@ export function PlannerView({
               min={300000}
               max={2000000}
               step={50000}
-              value={plan.intent.budgetInr}
-              onChange={(e) => onReplanDirect({ budgetInr: Number(e.target.value) })}
+              value={draftBudget}
+              onChange={(e) => handleBudgetSliderChange(Number(e.target.value))}
               aria-label="Campaign budget in INR"
               className="mt-3 w-full accent-[#0F5132]"
             />
@@ -1225,6 +1596,21 @@ export function PlannerView({
                     : 'Balances midpoint views and engagements across clear creators with a 1-post pilot cap on accounts flagged for review.'}
               </p>
             </div>
+
+            {/* Interactive Strategy Frontier */}
+            {frontierPoints.length > 0 && (
+              <div className="mt-4 border-t border-[#ECEFED] pt-3.5">
+                <div className="mb-1 flex items-baseline justify-between gap-2">
+                  <p className="text-xs font-medium text-[#111827]">Floor vs upside frontier</p>
+                  <span className="text-[10.5px] text-[#6B7280]">Click dot to switch</span>
+                </div>
+                <PortfolioFrontierChart
+                  points={frontierPoints}
+                  activePosture={plan.intent.riskTolerance}
+                  onSelectPosture={(posture) => onReplanDirect({ riskTolerance: posture })}
+                />
+              </div>
+            )}
 
             {/* Latest diff summary */}
             {plan.diffFromPrevious && plan.diffFromPrevious.length > 0 && (
@@ -1271,7 +1657,7 @@ export function PlannerView({
           <div
             role="dialog"
             aria-label="Campaign plan assistant"
-            className="w-[calc(100vw-2rem)] sm:w-[370px] rounded-2xl border border-[#DCE1DA] bg-white shadow-2xl overflow-hidden flex flex-col max-h-[68vh]"
+            className="w-[calc(100vw-2rem)] sm:w-[376px] rounded-2xl border border-[#DCE1DA] bg-white shadow-2xl overflow-hidden flex flex-col max-h-[68vh]"
           >
             <div className="flex items-center justify-between border-b border-[#ECEFED] bg-[#FAFBF9] px-4 py-3">
               <div className="flex items-center gap-2.5">
@@ -1282,7 +1668,14 @@ export function PlannerView({
                 />
                 <div>
                   <p className="text-xs font-semibold text-[#111827]">Plan Co-Pilot</p>
-                  <p className="text-[10.5px] text-[#6B7280]">Grounded in trained model outputs</p>
+                  <p className="text-[10.5px] text-[#6B7280] flex items-center gap-1.5">
+                    <span
+                      className={`inline-block h-1.5 w-1.5 rounded-full ${
+                        snapshot.aiConfigured ? 'bg-[#0F5132]' : 'bg-[#6B7280]'
+                      }`}
+                    />
+                    {snapshot.aiConfigured ? 'Gemini live · zero invented numbers' : 'Deterministic mode · exact model ledger'}
+                  </p>
                 </div>
               </div>
               <button
@@ -1295,10 +1688,10 @@ export function PlannerView({
               </button>
             </div>
 
-            <div className="flex-1 space-y-3 overflow-y-auto p-4">
+            <div ref={chatScrollRef} className="flex-1 space-y-3 overflow-y-auto p-4">
               {turns.length === 0 && (
                 <p className="text-xs text-[#6B7280]">
-                  Ask anything about your active plan—why a creator was skipped, budget cuts, or switching strategies.
+                  Ask anything about your active plan—why a creator was skipped, swaps, budget cuts, or switching strategies.
                 </p>
               )}
               {turns.map((turn) => (
@@ -1347,7 +1740,7 @@ export function PlannerView({
                   type="text"
                   value={followupInput}
                   onChange={(e) => setFollowupInput(e.target.value)}
-                  placeholder="Ask anything about the plan…"
+                  placeholder="Ask or challenge the plan…"
                   className="min-w-0 flex-1 rounded-lg border border-[#E2E5E0] bg-[#FAFBF9] px-3 py-2 text-xs text-[#111827] placeholder:text-[#6B7280] focus:border-[#0F5132] focus:bg-white focus:outline-none"
                 />
                 <button
@@ -1364,18 +1757,37 @@ export function PlannerView({
           </div>
         )}
 
-        <button
-          type="button"
-          onClick={() => setChatOpen((o) => !o)}
-          aria-label={chatOpen ? 'Close plan assistant' : 'Ask about this plan'}
-          className="group relative flex h-14 w-14 items-center justify-center rounded-full border-2 border-white bg-[#1D9BF0] shadow-lg transition-transform hover:scale-105 active:scale-95 overflow-hidden"
-        >
-          <img
-            src="/assets/aistudio/chatbot_3649460_c2ecc5c8.png"
-            alt="Open Plan Co-Pilot"
-            className="h-12 w-12 object-contain"
-          />
-        </button>
+        <div className="flex items-center gap-2.5">
+          {!chatOpen && (
+            <button
+              type="button"
+              onClick={() => setChatOpen(true)}
+              className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-[#DCE1DA] bg-white px-3 py-1.5 text-xs font-medium text-[#111827] shadow-md transition-colors hover:border-[#0F5132] hover:text-[#0F5132]"
+            >
+              Ask Co-Pilot
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setChatOpen((o) => !o)}
+            aria-label={chatOpen ? 'Close plan assistant' : 'Ask about this plan'}
+            className="group relative flex h-14 w-14 items-center justify-center rounded-full border-2 border-white bg-[#1D9BF0] shadow-lg transition-transform hover:scale-105 active:scale-95"
+          >
+            <img
+              src="/assets/aistudio/chatbot_3649460_c2ecc5c8.png"
+              alt="Open Plan Co-Pilot"
+              className="h-12 w-12 rounded-full object-contain"
+            />
+            {unreadCount > 0 && (
+              <span
+                aria-label={`${unreadCount} unread updates`}
+                className="absolute -top-0.5 -right-0.5 flex h-5 min-w-[20px] items-center justify-center rounded-full border-2 border-white bg-[#0F5132] px-1 font-mono text-[10px] font-semibold text-white"
+              >
+                {unreadCount}
+              </span>
+            )}
+          </button>
+        </div>
       </div>
 
       {/* Pre-Booking Verification Brief Drawer / Modal */}

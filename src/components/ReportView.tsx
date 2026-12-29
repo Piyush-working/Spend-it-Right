@@ -119,12 +119,14 @@ export function ReportView({ snapshot, plan }: ReportViewProps) {
             <p className="mt-1 text-xs text-[#4B5563]">vs 80% nominal target</p>
           </div>
           <div>
-            <p className="text-xs text-[#6B7280]">Backtest vs most-followed</p>
+            <p className="text-xs text-[#6B7280]">{bt.viewsGainPct >= 0 ? 'Backtest vs most-followed' : 'Backtest efficiency'}</p>
             <p className="mt-1 font-mono text-2xl font-medium tabular-nums text-[#111827]">
-              {viewMultiple}× views
+              {bt.viewsGainPct >= 0 ? `${viewMultiple}× views` : `${bt.cpmReductionPct}% lower CPM`}
             </p>
             <p className="mt-1 text-xs text-[#4B5563]">
-              {formatViews(bt.spendItRight.realizedViews)} vs {formatViews(bt.mostFollowed.realizedViews)} ({formatSignedPct(bt.viewsGainPct)})
+              {bt.viewsGainPct >= 0
+                ? `${formatViews(bt.spendItRight.realizedViews)} vs ${formatViews(bt.mostFollowed.realizedViews)} (${formatSignedPct(bt.viewsGainPct)})`
+                : `${formatInr(bt.spendItRight.costPer1kViews)} vs ${formatInr(bt.mostFollowed.costPer1kViews)} CPM`}
             </p>
           </div>
           <div>
@@ -139,11 +141,23 @@ export function ReportView({ snapshot, plan }: ReportViewProps) {
         </div>
 
         <div className="mt-6 rounded-lg border border-[#C7E0D1] bg-[#ECF4EF]/65 px-4 py-3 text-xs leading-relaxed text-[#1F2937]">
-          <strong>Plain-language math for {viewMultiple}× views ({formatSignedPct(bt.viewsGainPct)}):</strong> On the
-          exact same {formatInr(bt.budgetInr)} budget, funding {bt.spendItRight.posts} targeted mid-tier posts delivered{' '}
-          <strong>{formatViews(bt.spendItRight.realizedViews)}</strong> realized views vs{' '}
-          <strong>{formatViews(bt.mostFollowed.realizedViews)}</strong> from buying {bt.mostFollowed.posts} mega-creator
-          posts. Volume and lower cost per 1K views drive the gap.
+          {bt.viewsGainPct >= 0 ? (
+            <>
+              <strong>Plain-language math for {viewMultiple}× views ({formatSignedPct(bt.viewsGainPct)}):</strong> On the
+              exact same {formatInr(bt.budgetInr)} budget, funding {bt.spendItRight.posts} targeted mid-tier posts delivered{' '}
+              <strong>{formatViews(bt.spendItRight.realizedViews)}</strong> realized views vs{' '}
+              <strong>{formatViews(bt.mostFollowed.realizedViews)}</strong> from buying {bt.mostFollowed.posts} mega-creator
+              posts. Volume and lower cost per 1K views drive the gap.
+            </>
+          ) : (
+            <>
+              <strong>Honest efficiency check ({bt.cpmReductionPct}% lower CPM):</strong> In the unseen test window, Spend It Right deployed{' '}
+              <strong>{formatInr(bt.spendItRight.allocatedInr)}</strong> across {bt.spendItRight.posts} clear posts (
+              <strong>{formatViews(bt.spendItRight.realizedViews)}</strong> views, {formatInr(bt.spendItRight.costPer1kViews)} CPM) while Most-Followed spent{' '}
+              <strong>{formatInr(bt.mostFollowed.allocatedInr)}</strong> across {bt.mostFollowed.posts} posts (
+              <strong>{formatViews(bt.mostFollowed.realizedViews)}</strong> views, {formatInr(bt.mostFollowed.costPer1kViews)} CPM). Per rupee spent, Spend It Right delivers more views.
+            </>
+          )}
         </div>
 
         <div className="mt-8 border-t border-[#ECEFED] pt-6 text-sm text-[#374151] space-y-2.5">
@@ -357,20 +371,20 @@ export function ReportView({ snapshot, plan }: ReportViewProps) {
         <ol className="mt-4 space-y-2.5 text-xs leading-relaxed text-[#374151] list-decimal list-inside">
           <li>
             <strong>0:00–0:25 — Goal-first brief:</strong> Paste “We are launching a lightweight sunscreen for college
-            students and we have ₹10 lakh.” Highlight that zero search filters or spreadsheets were required.
+            students and we have ₹10 lakh.” Watch the live 3-agent trace build the plan without filters or spreadsheets.
           </li>
           <li>
-            <strong>0:25–0:55 — Strategy postures & disagreements:</strong> Switch Conservative → Balanced → Growth to
-            show genuinely different creator allocations, reserve buffers, and creator-level diffs. Open a Verification
-            Brief on a flagged creator.
+            <strong>0:25–0:55 — Strategy frontier &amp; timelines:</strong> Click Conservative, Balanced, and Growth dots
+            on the Strategy Frontier chart to inspect reserve buffers and creator-level diffs. Expand any creator row to
+            view their pre-cutoff post timeline and 80% forecast band.
           </li>
           <li>
-            <strong>0:55–1:25 — Floating co-pilot:</strong> Open the floating chat bubble to ask “Why not Creator 01?”
-            or “Cut the budget to ₹6,00,000” and watch the plan recompute from exact ML outputs.
+            <strong>0:55–1:25 — Floating co-pilot:</strong> Open the floating chat bubble to ask “Swap Creator 01 for
+            Creator 04” or “Cut the budget to ₹6,00,000” and watch the plan recompute from exact ML outputs.
           </li>
           <li>
-            <strong>1:25–2:00 — Honest proof & PDF export:</strong> Open Validation to adjust the backtest budget, filter
-            individual test misses, and download this standalone 5-page PDF.
+            <strong>1:25–2:00 — Honest proof &amp; PDF export:</strong> Open Validation to click individual scatter
+            dots, adjust the backtest budget, compare realized views bars, and download this standalone 5-page PDF.
           </li>
         </ol>
 

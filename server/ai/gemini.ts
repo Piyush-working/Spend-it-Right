@@ -3,7 +3,6 @@ import type { CampaignIntent, CampaignPlan, ContentFormat, DisagreementPolicy, E
 import { TOPICS } from '../data/dataset.js';
 
 let cachedClient: GoogleGenAI | null = null;
-let cachedAudioClient: GoogleGenAI | null = null;
 
 function getAiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -17,22 +16,6 @@ function getAiClient(): GoogleGenAI {
     });
   }
   return cachedClient;
-}
-
-function getAudioAiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    throw new Error('GEMINI_API_KEY is not configured in server environment.');
-  }
-  if (!cachedAudioClient) {
-    // TTS requires v1beta API surface
-    cachedAudioClient = new GoogleGenAI({
-      apiKey,
-      apiVersion: 'v1beta',
-      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-    });
-  }
-  return cachedAudioClient;
 }
 
 const VALID_TOPICS = TOPICS.map((t) => t.id);
@@ -368,50 +351,6 @@ export async function runGeminiZeroShotBaseline(snapshot: EngineSnapshot) {
     recentAvgMaeViews,
     testedAt: new Date().toISOString(),
     summary,
-  };
-}
-
-export async function generateSpeechWav(
-  text: string,
-  voice: 'Kore' | 'Puck' | 'Charon' | 'Fenrir' | 'Zephyr' = 'Charon',
-  style = 'Calm, articulate senior engineer briefing a founder with zero fluff and clear pacing'
-): Promise<{ audioBase64: string; mimeType: string }> {
-  const audioAi = getAudioAiClient();
-
-  const interaction = await audioAi.interactions.create({
-    model: 'gemini-3.8-flash-lite-tts',
-    input: [
-      {
-        type: 'text',
-        text,
-        annotations: [
-          {
-            type: 'speech_metadata',
-            style,
-          },
-        ],
-      },
-    ],
-    response_format: { type: 'audio' },
-    generation_config: {
-      speech_config: [
-        {
-          language: 'en-US',
-          voice,
-        },
-      ],
-    },
-    store: false,
-  });
-
-  const audio = interaction.output_audio;
-  if (!audio?.data) {
-    throw new Error('Speech synthesis returned no audio payload.');
-  }
-
-  return {
-    audioBase64: audio.data,
-    mimeType: audio.mime_type || 'audio/wav',
   };
 }
 
