@@ -29,11 +29,17 @@ npm start                 # Serve built app on port 3000
 ```text
 server.ts                          # Express entry point, API routes, Vite/static wiring
 shared/types.ts                    # Shared TypeScript interfaces (Intent, Plan, Validation, Benchmarks)
-server/data/dataset.ts             # Built-in 24-creator anonymized benchmark (831 dated posts, simulated INR fees)
+server/data/realYoutubeSnapshot.ts # Default anonymized 24-creator real YouTube dataset (431 dated posts, simulated INR fees)
+server/data/llmBaselineSnapshot.ts # Persisted live Gemini zero-shot baseline evaluation (10 held-out real posts)
+server/data/youtube.ts             # Live YouTube Data API v3 fetcher with immediate anonymization
+server/data/dataset.ts             # Legacy synthetic benchmark retained as fallback reference
 server/data/dexfluence.ts          # CC-BY-4.0 Dexfluence Indian Creator Index aggregate market benchmarks (142,273 creators)
 server/ml/engine.ts                # Trend Scout + Influencer Intel (Ridge + Split Conformal) + Campaign Auditor + Optimizer + CSV batch trainer + follow-up fallback
 server/ai/gemini.ts                # Optional Gemini goal parser, follow-up interpreter, zero-shot LLM baseline runner
 server/pdf/reportPdf.ts            # Standalone 5-page A4 PDF report generator (WinAnsi-safe ASCII text)
+scripts/verify.ts                  # One-command verification suite (4 checks, anonymization, replan, 5-page PDF)
+docs/DEMO_SCRIPT.md                # Timed 2-minute demo video script (Deliverable #4)
+docs/Spend-it-Right-5-Page-Report.pdf # Generated standalone 5-page PDF report (Deliverable #3)
 src/App.tsx                        # Top-level app shell, tabs (Planner / Validation / Data & Model / Report), Plan A vs Plan B diff guards
 src/components/PlannerView.tsx     # Goal-first brief, Conservative/Balanced/Growth postures, Plan A/B table, verification briefs, floating chat bubble
 src/components/ValidationView.tsx  # Interactive backtest budget selector (₹5L–₹20L), format/outcome filters, real largest forecast misses table, LLM baseline trigger
@@ -46,8 +52,8 @@ public/assets/aistudio/            # Runtime icon + original user reference file
 
 ## Data Inventory & Reference Files
 
-1. **Built-in training dataset (`server/data/dataset.ts`)**
-   - 24 anonymized creators (`Creator 01`–`Creator 24`), 831 total posts (`501` train / `131` calibration / `199` held-out test, cutoff `2026-02-21`), simulated INR fee cards.
+1. **Default real anonymized dataset (`server/data/realYoutubeSnapshot.ts`)**
+   - 24 anonymized Indian creators (`Creator 01`–`Creator 24`), 431 real dated public YouTube uploads (`2025-07-12` → `2026-12-29`, cutoff `2026-12-24`, split `258` train / `78` calibration / `95` held-out test), simulated Dexfluence-tier INR fee cards.
 2. **External market benchmarks (`server/data/dexfluence.ts`)**
    - Source: `Shikha180224/dexfluence-indian-creator-index` (CC-BY-4.0, snapshot covering **142,273** indexed Indian creators).
    - Contains **aggregate** tier rates (INR), median ER, and fake-follower prevalence—zero real creator names or handles stored.
@@ -65,7 +71,7 @@ public/assets/aistudio/            # Runtime icon + original user reference file
 - **Chronological split:** `258` train → `78` calibration → `95` held-out test posts (cutoff `2026-12-24`, zero shuffling).
 - **80% interval empirical coverage:** `83.2%` on unseen future YouTube posts (target `80%`).
 - **Full test set baseline comparison (95 unseen posts):**
-  - Spend It Right (Ridge + Conformal): MAE `85,619` · RMSE `245,349` · Med APE `68.8%` · R² `0.18`
+  - Spend It Right (Ridge + Conformal): MAE `85,651` · RMSE `245,349` · Med APE `68.8%` · R² `0.18`
   - Baseline 1 (Creator Recent Avg, Last 5): MAE `112,929` · RMSE `260,464` · Med APE `86.1%` · R² `0.08` (**24% lower MAE**)
   - Baseline 2 (Follower-Rule Heuristic): MAE `948,117` · RMSE `1,589,617` · Med APE `454.2%` · R² `-33.31` (**91% lower MAE**)
 - **Persisted live Gemini zero-shot baseline (`server/data/llmBaselineSnapshot.ts`, 10 held-out real posts):**

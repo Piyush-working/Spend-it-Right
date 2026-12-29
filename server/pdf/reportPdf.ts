@@ -486,12 +486,12 @@ export function buildReportPdfBuffer(snapshot: EngineSnapshot, plan?: CampaignPl
     }
 
     sectionTitle(doc, 'Reproducibility', doc.y + 8);
-    doc.roundedRect(48, doc.y, 499, 62, 6).fillAndStroke('#FAFBF9', '#E2E5E0');
-    doc.font('Courier').fontSize(8).fillColor('#111827').text(
-      'npm install\n# Optional: set GEMINI_API_KEY in .env for live LLM baseline & parsing\nnpm run dev     # Express API + ML Engine + Vite on http://localhost:3000\nnpm run build   # Production build',
+    doc.roundedRect(48, doc.y, 499, 68, 6).fillAndStroke('#FAFBF9', '#E2E5E0');
+    doc.font('Courier').fontSize(7.8).fillColor('#111827').text(
+      'npm install --legacy-peer-deps\n# Optional: set GEMINI_API_KEY and/or YOUTUBE_API_KEY in .env\nnpm run verify  # Runs all 4 validation checks + 5-page PDF test\nnpm run dev     # Express API + ML Engine + Vite on http://localhost:3000\nnpm run build   # Production client + server build into dist/',
       60,
-      doc.y + 10,
-      { lineGap: 3 }
+      doc.y + 9,
+      { lineGap: 2.6 }
     );
 
     pageFooter(doc, `Generated ${new Date().toISOString().slice(0, 10)} · Spend It Right · Creator identities anonymized.`);

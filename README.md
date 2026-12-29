@@ -50,13 +50,53 @@ The app works without API keys using deterministic brief parsing, replies, optim
 - **`YOUTUBE_API_KEY`:** Enables pulling fresh dated public video posts from YouTube Data API v3 in **Data & Model** (`POST /api/data/fetch-youtube`).
 - **Locally / self-hosted:** Copy `.env.example` to `.env`, set `GEMINI_API_KEY` and/or `YOUTUBE_API_KEY`, and restart the server (`dotenv` loads `.env` automatically on boot). Never paste keys into client code or commits.
 
+## Submission Deliverables
+
+| # | Deliverable | Location |
+| --- | --- | --- |
+| 1 | GitHub repository (documented code, system design, reproducibility) | This repository (`npm run verify` validates all 4 checks in one command) |
+| 2 | Live prototype (web app from goal to approved plan) | `npm run dev` / `Dockerfile` ready for one-click deploy |
+| 3 | Standalone 5-page PDF report | [docs/Spend-it-Right-5-Page-Report.pdf](docs/Spend-it-Right-5-Page-Report.pdf) (also generated live from the **Report** tab) |
+| 4 | 2-minute demo video script | [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md) |
+
+## System Design Diagram
+
+```mermaid
+flowchart LR
+    M["Brand Manager\nPlain-English Goal + Budget"] --> UI["React 19 Web App\nPlanner · Validation · Data & Model · Report"]
+    UI --> API["Express API (server.ts)"]
+    API --> LLM["Grounded Language Layer\nGemini (optional, deterministic fallback)"]
+    API --> ML["Trained ML Engine (server/ml/engine.ts)"]
+
+    subgraph Agents["Three Specialist Agents (Zero Invented Numbers)"]
+        TS["1. Trend Scout\nDamped Holt Smoothing"]
+        II["2. Influencer Intel\nRidge Log-Lift + 80% Split-Conformal"]
+        CA["3. Campaign Auditor\nMAD Modified Z-Score Checks"]
+    end
+
+    ML --> TS & II & CA
+    TS & II & CA --> OPT["Budget Optimizer & Disagreement Arbiter\nConservative · Balanced · Growth"]
+    OPT --> API
+    API --> PDF["5-Page Vector A4 PDF (pdfkit)"]
+    DATA["Anonymized Public Posts\n431 Real YouTube Uploads (IN)\n+ Dexfluence CC-BY-4.0 Benchmarks\n+ Custom CSV / Live YT API"] --> ML
+```
+
 ## Reproduce Locally
 
 ```bash
 npm install --legacy-peer-deps
-cp .env.example .env    # Optional: add GEMINI_API_KEY / YOUTUBE_API_KEY in .env
-npm run dev             # Express API + ML engine + Vite on http://localhost:3000
-npm run lint            # TypeScript type-check
-npm run build           # Production client + server build into dist/
+cp .env.example .env           # Optional: add GEMINI_API_KEY / YOUTUBE_API_KEY in .env
+npm run lint                   # TypeScript type-check (tsc --noEmit)
+npm run build                  # Production client + server build into dist/
+npm run verify                 # Runs all 4 validation checks, anonymization & 5-page PDF test
+npm run dev                    # Express API + ML engine + Vite on http://localhost:3000
 NODE_ENV=production npm start  # Run production server on port 3000
 ```
+
+## Deploy with Docker
+
+```bash
+docker build -t spend-it-right .
+docker run -p 3000:3000 -e GEMINI_API_KEY=your_key -e YOUTUBE_API_KEY=your_key spend-it-right
+```
+

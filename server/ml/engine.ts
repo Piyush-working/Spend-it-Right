@@ -390,6 +390,7 @@ function getPriorCreatorStats(history: PostRecord[]) {
 interface TrainedModelState {
   creators: CreatorProfile[];
   posts: PostRecord[];
+  testPosts: PostRecord[];
   datasetLabel: string;
   isCustomDataset: boolean;
   cutoffDate: string;
@@ -900,6 +901,7 @@ function trainPipeline(
   return {
     creators,
     posts: sorted,
+    testPosts,
     datasetLabel,
     isCustomDataset,
     cutoffDate: calEndDate,
@@ -1136,8 +1138,7 @@ export function getCreatorHistory(creatorId: string): CreatorHistoryResponse | n
 export function getBacktestForBudget(budgetInr: number): ValidationMetrics['backtest'] {
   const state = getEngineState();
   const safeBudget = Math.max(200000, Math.min(3000000, Math.round(budgetInr)));
-  const testPosts = state.posts.filter((p) => p.weekIndex > state.maxPreCutoffWeek);
-  return computePlanBacktest(state.creators, state.predictions, testPosts, safeBudget);
+  return computePlanBacktest(state.creators, state.predictions, state.testPosts, safeBudget);
 }
 
 export function setLlmBenchmarkResult(result: ValidationMetrics['llmBenchmarkResult']) {
