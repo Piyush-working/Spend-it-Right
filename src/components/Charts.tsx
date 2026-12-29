@@ -1,0 +1,468 @@
+import type { PlannedCreatorLine, TrendForecast, ValidationMetrics } from '../../shared/types';
+import { formatInrCompact, formatViews } from '../lib/format';
+
+/**
+ * Compact inline range bar showing a creator's 80% predicted views interval
+ * compared against their usual historical median baseline (vertical tick).
+ */
+export function IntervalBar({
+  low,
+  point,
+  high,
+  usual,
+  maxScale,
+  tone = 'emerald',
+}: {
+  low: number;
+  point: number;
+  high: number;
+  usual: number;
+  maxScale: number;
+  tone?: 'emerald' | 'amber';
+}) {
+  const safeMax = Math.max(maxScale, high, usual, 1);
+  const pct = (v: number) => `${Math.max(2, Math.min(98, (v / safeMax) * 100)).toFixed(1)}%`;
+  const left = Math.max(0, Math.min(96, (low / safeMax) * 100));
+  const width = Math.max(3, Math.min(100 - left, ((high - low) / safeMax) * 100));
+
+  const barBg = tone === 'amber' ? 'bg-[#D97706]/30' : 'bg-[#0F5132]/20';
+  const dotBg = tone === 'amber' ? 'bg-[#B45309]' : 'bg-[#0F5132]';
+
+  return (
+    <div
+      className="relative h-5 w-full min-w-[110px]"
+      aria-label={`80% interval from ${formatViews(low)} to ${formatViews(high)}, point forecast ${formatViews(point)}, usual baseline ${formatViews(usual)}`}
+    >
+      <div className="absolute top-1/2 left-0 right-0 h-[1px] -translate-y-1/2 bg-[#E2E5E0]" />
+      <div
+        className={`absolute top-1/2 h-2.5 -translate-y-1/2 rounded-[2px] ${barBg}`}
+        style={{ left: `${left}%`, width: `${width}%` }}
+      />
+      <div
+        className="absolute top-0.5 bottom-0.5 w-[1.5px] bg-[#6B7280]"
+        style={{ left: pct(usual) }}
+        title={`Usual median: ${formatViews(usual)}`}
+      />
+      <div
+        className={`absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-white ${dotBg}`}
+        style={{ left: pct(point) }}
+        title={`Predicted: ${formatViews(point)}`}
+      />
+    </div>
+  );
+}
+
+/**
+ * Crisp inline mini-sparkline for Trend Scout topic rows and executive hero preview.
+ */
+export function Sparkline({
+  values,
+  tone = 'emerald',
+  width = 68,
+  height = 24,
+}: {
+  values: number[];
+  tone?: 'emerald' | 'slate' | 'crimson';
+  width?: number;
+  height?: number;
+}) {
+  if (values.length < 2) return null;
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const span = Math.max(1, max - min);
+  const pad = 2.5;
+  const pts = values.map((v, i) => {
+    const x = pad + (i / (values.length - 1)) * (width - pad * 2);
+    const y = height - pad - ((v - min) / span) * (height - pad * 2);
+    return { x, y };
+  });
+  const d = pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
+  const last = pts[pts.length - 1];
+  const color = tone === 'emerald' ? '#0F5132' : tone === 'crimson' ? '#991B1B' : '#64748B';
+
+  return (
+    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} className="shrink-0" aria-hidden="true">
+      <path d={d} fill="none" stroke={color} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx={last.x} cy={last.y} r="2" fill={color} />
+    </svg>
+  );
+}
+
+/**
+ * Editorial segmented horizontal CFO bar showing how budget is allocated across
+ * selected creators, pilot checks, and unallocated reserve.
+ */
+export function BudgetAllocationBar({
+  selected,
+  budgetInr,
+  reserveInr,
+}: {
+  selected: PlannedCreatorLine[];
+  budgetInr: number;
+  reserveInr: number;
+}) {
+  const safeBudget = Math.max(1, budgetInr);
+  const clearPalette = ['#0F5132', '#1B6B44', '#2C8256', '#469A6E', '#67B089', '#8CC5A6'];
+
+  const segments = selected.map((s, idx) => ({
+    key: s.creatorId,
+    label: s.creatorLabel,
+    amount: s.totalSpendInr,
+    pct: (s.totalSpendInr / safeBudget) * 100,
+    color: s.auditStatus !== 'clear' ? '#D97706' : clearPalette[idx % clearPalette.length],
+    note: s.auditStatus !== 'clear' ? 'Pilot check' : `${s.postsBooked} post${s.postsBooked > 1 ? 's' : ''}`,
+  }));
+
+  if (reserveInr > 0) {
+    segments.push({
+      key: 'reserve',
+      label: 'Unallocated reserve',
+      amount: reserveInr,
+      pct: (reserveInr / safeBudget) * 100,
+      color: '#DFE3DE',
+      note: 'Buffer',
+    });
+  }
+
+  return (
+    <div>
+      <div className="flex h-3 w-full overflow-hidden rounded-full bg-[#ECEFED] gap-[2px]">
+        {segments.map((seg) => (
+          <div
+            key={seg.key}
+            style={{ width: `${Math.max(1.2, seg.pct)}%`, backgroundColor: seg.color }}
+            className="h-full first:rounded-l-full last:rounded-r-full transition-all duration-300"
+            title={`${seg.label}: ${formatInrCompact(seg.amount)} (${seg.pct.toFixed(1)}%) · ${seg.note}`}
+          />
+        ))}
+      </div>
+      <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-[#4B5563]">
+        <span className="inline-flex items-center gap-1.5">
+          <span className="h-2 w-2 rounded-[2px] bg-[#0F5132]" />
+          Clear specialists ({selected.filter((s) => s.auditStatus === 'clear').length})
+        </span>
+        {selected.some((s) => s.auditStatus !== 'clear') && (
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2 w-2 rounded-[2px] bg-[#D97706]" />
+            Pilot-capped verification ({selected.filter((s) => s.auditStatus !== 'clear').length})
+          </span>
+        )}
+        {reserveInr > 0 && (
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2 w-2 rounded-[2px] bg-[#CBD1C9]" />
+            Reserve ({formatInrCompact(reserveInr)})
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Trend Scout multi-week damped Holt exponential smoothing forecast chart
+ * with subtle area gradient fill.
+ */
+export function TrendForecastChart({ trend }: { trend: TrendForecast }) {
+  const width = 640;
+  const height = 230;
+  const pad = { top: 22, right: 20, bottom: 32, left: 42 };
+  const innerW = width - pad.left - pad.right;
+  const innerH = height - pad.top - pad.bottom;
+
+  const hist = trend.historicalWeekly;
+  const fcast = trend.forecastWeekly;
+  const totalPoints = hist.length + fcast.length;
+
+  const allVals = [
+    ...hist.map((d) => d.index),
+    ...fcast.map((d) => d.low),
+    ...fcast.map((d) => d.high),
+  ];
+  const minVal = Math.max(20, Math.floor((Math.min(...allVals) - 10) / 10) * 10);
+  const maxVal = Math.ceil((Math.max(...allVals) + 10) / 10) * 10;
+
+  const xPos = (i: number) => pad.left + (i / Math.max(1, totalPoints - 1)) * innerW;
+  const yPos = (v: number) => pad.top + ((maxVal - v) / Math.max(1, maxVal - minVal)) * innerH;
+
+  const histPath = hist
+    .map((d, i) => `${i === 0 ? 'M' : 'L'} ${xPos(i).toFixed(1)} ${yPos(d.index).toFixed(1)}`)
+    .join(' ');
+
+  const lastHistIdx = hist.length - 1;
+  const lastHist = hist[lastHistIdx];
+
+  const histAreaPath = `${histPath} L ${xPos(lastHistIdx).toFixed(1)} ${yPos(minVal).toFixed(1)} L ${xPos(0).toFixed(1)} ${yPos(minVal).toFixed(1)} Z`;
+
+  const fcastPath = [
+    `M ${xPos(lastHistIdx).toFixed(1)} ${yPos(lastHist.index).toFixed(1)}`,
+    ...fcast.map((d, i) => `L ${xPos(hist.length + i).toFixed(1)} ${yPos(d.index).toFixed(1)}`),
+  ].join(' ');
+
+  const bandPoints = [
+    `${xPos(lastHistIdx).toFixed(1)},${yPos(lastHist.index).toFixed(1)}`,
+    ...fcast.map((d, i) => `${xPos(hist.length + i).toFixed(1)},${yPos(d.high).toFixed(1)}`),
+    ...[...fcast].reverse().map((d, i) => `${xPos(hist.length + fcast.length - 1 - i).toFixed(1)},${yPos(d.low).toFixed(1)}`),
+  ].join(' ');
+
+  const strokeColor =
+    trend.momentumState === 'rising' ? '#0F5132' : trend.momentumState === 'cooling' ? '#991B1B' : '#4B5563';
+  const fillBand =
+    trend.momentumState === 'rising' ? 'rgba(15,81,50,0.14)' : trend.momentumState === 'cooling' ? 'rgba(153,27,27,0.12)' : 'rgba(75,85,99,0.12)';
+  const gradId = `trend-grad-${trend.topicId}`;
+
+  const yTicks = [minVal, Math.round((minVal + maxVal) / 2), maxVal];
+  const cutoffX = xPos(lastHistIdx);
+
+  return (
+    <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-auto" role="img" aria-label={`Trend forecast for ${trend.label}`}>
+      <defs>
+        <linearGradient id={gradId} x1="0" x2="0" y1="0" y2="1">
+          <stop offset="0%" stopColor={strokeColor} stopOpacity="0.14" />
+          <stop offset="100%" stopColor={strokeColor} stopOpacity="0.0" />
+        </linearGradient>
+      </defs>
+
+      {yTicks.map((t) => (
+        <g key={t}>
+          <line x1={pad.left} x2={width - pad.right} y1={yPos(t)} y2={yPos(t)} stroke="#ECEFED" strokeWidth="1" />
+          <text x={pad.left - 8} y={yPos(t) + 4} textAnchor="end" className="fill-[#6B7280] text-[10px] font-mono tabular-nums">
+            {t}
+          </text>
+        </g>
+      ))}
+
+      <line x1={cutoffX} x2={cutoffX} y1={pad.top} y2={height - pad.bottom} stroke="#CBD1C9" strokeDasharray="3 3" strokeWidth="1" />
+      <text x={cutoffX} y={pad.top - 7} textAnchor="middle" className="fill-[#6B7280] text-[9.5px] font-mono">
+        Planning cutoff
+      </text>
+
+      <path d={histAreaPath} fill={`url(#${gradId})`} />
+      <polygon points={bandPoints} fill={fillBand} />
+      <path d={histPath} fill="none" stroke={strokeColor} strokeWidth="2.2" strokeLinejoin="round" strokeLinecap="round" />
+      <path d={fcastPath} fill="none" stroke={strokeColor} strokeWidth="2" strokeDasharray="5 3" strokeLinejoin="round" />
+      <circle cx={xPos(totalPoints - 1)} cy={yPos(fcast[fcast.length - 1].index)} r="3.8" fill={strokeColor} stroke="#FFFFFF" strokeWidth="1.5" />
+
+      <text x={pad.left} y={height - 10} textAnchor="start" className="fill-[#6B7280] text-[10px] font-mono">
+        {hist[0]?.weekDate.slice(5)}
+      </text>
+      <text x={cutoffX} y={height - 10} textAnchor="middle" className="fill-[#4B5563] text-[10px] font-mono">
+        {lastHist?.weekDate.slice(5)}
+      </text>
+      <text x={width - pad.right} y={height - 10} textAnchor="end" className="fill-[#6B7280] text-[10px] font-mono">
+        {fcast[fcast.length - 1]?.weekDate.slice(5)} (+4w)
+      </text>
+    </svg>
+  );
+}
+
+/**
+ * Calibration target gauge comparing empirical coverage against the exact 80% target line.
+ */
+export function CalibrationTargetGauge({
+  empiricalPct,
+  targetPct = 80,
+}: {
+  empiricalPct: number;
+  targetPct?: number;
+}) {
+  const clamped = Math.max(0, Math.min(100, empiricalPct));
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-baseline justify-between text-xs">
+        <span className="text-[#4B5563]">Empirical 80% coverage</span>
+        <span className="font-mono font-medium tabular-nums text-[#0F5132]">
+          {empiricalPct}% <span className="font-sans font-normal text-[#6B7280]">(target {targetPct}%)</span>
+        </span>
+      </div>
+      <div className="relative h-3 w-full rounded-full bg-[#ECEFED]">
+        <div
+          className="h-full rounded-full bg-[#0F5132] transition-all duration-500"
+          style={{ width: `${clamped}%` }}
+        />
+        <div
+          className="absolute -top-1 -bottom-1 w-[2px] bg-[#111827]"
+          style={{ left: `${targetPct}%` }}
+          title={`Nominal target: ${targetPct}%`}
+        />
+      </div>
+      <div className="flex justify-between font-mono text-[10px] text-[#6B7280] tabular-nums">
+        <span>0%</span>
+        <span>50%</span>
+        <span className="text-[#111827] font-medium">80% target</span>
+        <span>100%</span>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Economist-style diverging horizontal bar for Ridge regression weights.
+ */
+export function DivergingWeightBar({ weight, maxAbs }: { weight: number; maxAbs: number }) {
+  const safeMax = Math.max(maxAbs, 0.1);
+  const pct = Math.min(100, (Math.abs(weight) / safeMax) * 100);
+  const isPos = weight >= 0;
+
+  return (
+    <div className="relative flex h-4 w-full min-w-[110px] items-center">
+      {/* Left half (negative) */}
+      <div className="flex h-2.5 w-1/2 justify-end pr-[1px]">
+        {!isPos && (
+          <div
+            className="h-full rounded-l-[2px] bg-[#B91C1C]/80"
+            style={{ width: `${pct}%` }}
+          />
+        )}
+      </div>
+      {/* Center zero axis */}
+      <div className="h-4 w-[1.5px] shrink-0 bg-[#9CA3AF]" />
+      {/* Right half (positive) */}
+      <div className="flex h-2.5 w-1/2 justify-start pl-[1px]">
+        {isPos && (
+          <div
+            className="h-full rounded-r-[2px] bg-[#0F5132]/85"
+            style={{ width: `${pct}%` }}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Scatter plot of Actual vs Predicted Views on strictly held-out test posts,
+ * showing vertical 80% conformal prediction intervals.
+ */
+export function CalibrationScatterChart({
+  sample,
+}: {
+  sample: ValidationMetrics['scatterSample'];
+}) {
+  const width = 640;
+  const height = 270;
+  const pad = { top: 20, right: 20, bottom: 38, left: 52 };
+  const innerW = width - pad.left - pad.right;
+  const innerH = height - pad.top - pad.bottom;
+
+  const trimmed = sample.slice(0, 65);
+  const maxVal = Math.max(140000, ...trimmed.map((s) => Math.max(s.actualViews, s.predictedPoint)));
+  const cap = Math.min(maxVal, 260000);
+
+  const xPos = (v: number) => pad.left + (Math.min(cap, v) / cap) * innerW;
+  const yPos = (v: number) => pad.top + (1 - Math.min(cap, v) / cap) * innerH;
+
+  const ticks = [0, Math.round(cap * 0.25), Math.round(cap * 0.5), Math.round(cap * 0.75), cap];
+
+  return (
+    <div>
+      <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-auto" role="img" aria-label="Actual versus predicted views with 80% prediction intervals">
+        {ticks.map((t) => (
+          <g key={t}>
+            <line x1={pad.left} x2={width - pad.right} y1={yPos(t)} y2={yPos(t)} stroke="#ECEFED" strokeWidth="1" />
+            <text x={pad.left - 8} y={yPos(t) + 3.5} textAnchor="end" className="fill-[#6B7280] text-[10px] font-mono tabular-nums">
+              {formatViews(t)}
+            </text>
+            <text x={xPos(t)} y={height - 18} textAnchor="middle" className="fill-[#6B7280] text-[10px] font-mono tabular-nums">
+              {formatViews(t)}
+            </text>
+          </g>
+        ))}
+
+        <text x={pad.left + innerW / 2} y={height - 4} textAnchor="middle" className="fill-[#4B5563] text-[10px]">
+          Predicted views (pre-post model)
+        </text>
+        <text
+          x={14}
+          y={pad.top + innerH / 2}
+          textAnchor="middle"
+          transform={`rotate(-90 14 ${pad.top + innerH / 2})`}
+          className="fill-[#4B5563] text-[10px]"
+        >
+          Actual views
+        </text>
+
+        <line x1={xPos(0)} y1={yPos(0)} x2={xPos(cap)} y2={yPos(cap)} stroke="#9CA3AF" strokeDasharray="4 4" strokeWidth="1" />
+
+        {trimmed.map((s) => {
+          const cx = xPos(s.predictedPoint);
+          const cy = yPos(s.actualViews);
+          return (
+            <g key={s.postId}>
+              <line
+                x1={xPos(s.predictedLow)}
+                x2={xPos(s.predictedHigh)}
+                y1={cy}
+                y2={cy}
+                stroke={s.covered ? 'rgba(15,81,50,0.22)' : 'rgba(153,27,27,0.3)'}
+                strokeWidth="1.5"
+              />
+              <circle
+                cx={cx}
+                cy={cy}
+                r="3.4"
+                fill={s.covered ? '#0F5132' : '#B91C1C'}
+                fillOpacity={s.covered ? 0.82 : 0.92}
+              >
+                <title>
+                  {`${s.creatorLabel} · ${s.format} · Actual ${formatViews(s.actualViews)} vs Predicted ${formatViews(s.predictedPoint)} (80%: ${formatViews(s.predictedLow)}–${formatViews(s.predictedHigh)})`}
+                </title>
+              </circle>
+            </g>
+          );
+        })}
+      </svg>
+      <div className="mt-2.5 flex flex-wrap items-center gap-5 text-xs text-[#4B5563]">
+        <span className="inline-flex items-center gap-1.5">
+          <span className="inline-block h-2.5 w-2.5 rounded-full bg-[#0F5132]" />
+          Inside 80% interval
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="inline-block h-2.5 w-2.5 rounded-full bg-[#B91C1C]" />
+          Outside 80% interval (mostly viral breakouts)
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="inline-block w-4 border-t border-dashed border-[#9CA3AF]" />
+          Ideal prediction line
+        </span>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Horizontal comparison bars for MAE across models (lower is better).
+ */
+export function ModelMaeBarChart({
+  rows,
+}: {
+  rows: Array<{ label: string; mae: number; highlight?: boolean }>;
+}) {
+  const maxMae = Math.max(...rows.map((r) => r.mae), 1);
+  return (
+    <div className="space-y-4">
+      {rows.map((row) => {
+        const widthPct = Math.max(4, (row.mae / maxMae) * 100);
+        return (
+          <div key={row.label} className="space-y-1.5">
+            <div className="flex items-baseline justify-between gap-3 text-sm">
+              <span className={row.highlight ? 'font-medium text-[#111827]' : 'text-[#4B5563]'}>
+                {row.label}
+              </span>
+              <span className="font-mono text-xs tabular-nums text-[#111827]">
+                {formatViews(row.mae)} avg error
+              </span>
+            </div>
+            <div className="h-2.5 w-full rounded-full bg-[#EEF0EC]">
+              <div
+                className={`h-full rounded-full transition-all duration-500 ${
+                  row.highlight ? 'bg-[#0F5132]' : 'bg-[#9CA3AF]'
+                }`}
+                style={{ width: `${widthPct}%` }}
+              />
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}

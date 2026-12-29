@@ -1,0 +1,454 @@
+import PDFDocument from 'pdfkit';
+import type { CampaignPlan, EngineSnapshot } from '../../shared/types.js';
+
+function inr(n: number): string {
+  return `INR ${Math.round(n).toLocaleString('en-IN')}`;
+}
+
+function views(n: number): string {
+  if (Math.abs(n) >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
+  if (Math.abs(n) >= 1_000) return `${Math.round(n / 1_000)}K`;
+  return String(Math.round(n));
+}
+
+function safePdf(text: string): string {
+  return String(text || '')
+    .replace(/₹/g, 'INR ')
+    .replace(/→/g, '->')
+    .replace(/≥/g, '>=')
+    .replace(/≤/g, '<=')
+    .replace(/×/g, 'x');
+}
+
+function pageHeader(doc: PDFKit.PDFDocument, subtitle: string, pageNum: number) {
+  doc.save();
+  doc.font('Helvetica').fontSize(8.5).fillColor('#6B7280');
+  doc.text(subtitle, 48, 30, { width: 380 });
+  doc.text(`Page ${pageNum} of 5`, 440, 30, { width: 107, align: 'right' });
+  doc.moveTo(48, 46).lineTo(547, 46).lineWidth(0.75).strokeColor('#E2E5E0').stroke();
+  doc.restore();
+}
+
+function pageFooter(doc: PDFKit.PDFDocument, text: string) {
+  doc.save();
+  doc.moveTo(48, 796).lineTo(547, 796).lineWidth(0.5).strokeColor('#ECEFED').stroke();
+  doc.font('Helvetica').fontSize(7.5).fillColor('#6B7280');
+  doc.text(text, 48, 804, { width: 499, align: 'left', lineBreak: false });
+  doc.restore();
+}
+
+function sectionTitle(doc: PDFKit.PDFDocument, title: string, y?: number) {
+  if (y !== undefined) doc.y = y;
+  doc.font('Helvetica-Bold').fontSize(13).fillColor('#111827').text(title, 48);
+  doc.moveDown(0.35);
+}
+
+export function buildReportPdfBuffer(snapshot: EngineSnapshot, plan?: CampaignPlan | null): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const doc = new PDFDocument({
+      size: 'A4',
+      margins: { top: 60, bottom: 24, left: 48, right: 48 },
+      info: {
+        Title: 'Spend It Right — 5-Page Campaign Intelligence Report',
+        Author: 'Spend It Right',
+        Subject: 'AI-Native Creator Campaign Planning & Model Validation',
+      },
+      autoFirstPage: true,
+    });
+
+    const chunks: Buffer[] = [];
+    doc.on('data', (c) => chunks.push(c));
+    doc.on('end', () => resolve(Buffer.concat(chunks)));
+    doc.on('error', reject);
+
+    const v = snapshot.validation;
+    const bt = v.backtest;
+    const viewMult =
+      bt.mostFollowed.realizedViews > 0
+        ? (bt.spendItRight.realizedViews / bt.mostFollowed.realizedViews).toFixed(1)
+        : '1.0';
+    const bm = snapshot.marketBenchmark;
+
+    // ==================== PAGE 1: Executive Summary ====================
+    pageHeader(doc, 'Spend It Right · EnCode UDGAM ’27 × Live2.ai', 1);
+
+    doc.font('Helvetica').fontSize(9).fillColor('#0F5132').text('EXECUTIVE SUMMARY', 48, 72);
+    doc.font('Helvetica-Bold').fontSize(26).fillColor('#111827').text(
+      'Spend It Right: AI-Native Creator Campaign Co-Pilot',
+      48,
+      90,
+      { width: 499, lineGap: 3 }
+    );
+
+    doc.moveDown(0.8);
+    doc.font('Helvetica').fontSize(10.5).fillColor('#374151').text(
+      'Brand managers typically pick creators by filtering large databases, exporting spreadsheets, and committing budget before knowing whether posts will perform. Spend It Right flips that workflow: the manager states a goal and budget in plain language, and three trained specialist agents forecast rising topics, predict post lift with calibrated 80% uncertainty ranges, flag statistical signals to check, and return a defensible allocation plan.',
+      { width: 499, lineGap: 3.5 }
+    );
+
+    // 3 Metric Cards
+    const cardY = 278;
+    const cardW = 158;
+    const cards = [
+      {
+        label: '80% Interval Coverage',
+        value: `${v.calibration.empiricalCoveragePct}%`,
+        sub: 'Held-out future posts (target 80%)',
+        accent: '#0F5132',
+      },
+      {
+        label: 'Backtest View Advantage',
+        value: `${viewMult}x views`,
+        sub: `${views(bt.spendItRight.realizedViews)} vs ${views(bt.mostFollowed.realizedViews)} (${bt.viewsGainPct >= 0 ? '+' : ''}${bt.viewsGainPct}%)`,
+        accent: '#111827',
+      },
+      {
+        label: 'Cost Per 1K Views Saved',
+        value: `${bt.cpmReductionPct}%`,
+        sub: `${inr(bt.spendItRight.costPer1kViews)} vs ${inr(bt.mostFollowed.costPer1kViews)} CPM`,
+        accent: '#111827',
+      },
+    ];
+    cards.forEach((c, idx) => {
+      const x = 48 + idx * (cardW + 12.5);
+      doc.roundedRect(x, cardY, cardW, 84, 6).fillAndStroke('#FAFBF9', '#E2E5E0');
+      doc.font('Helvetica').fontSize(8.5).fillColor('#6B7280').text(c.label, x + 12, cardY + 14, { width: cardW - 24 });
+      doc.font('Helvetica-Bold').fontSize(20).fillColor(c.accent).text(c.value, x + 12, cardY + 32, { width: cardW - 24 });
+      doc.font('Helvetica').fontSize(7.5).fillColor('#4B5563').text(c.sub, x + 12, cardY + 60, { width: cardW - 24 });
+    });
+
+    // Clear explanation of backtest multiplier
+    doc.roundedRect(48, 382, 499, 64, 6).fillAndStroke('#ECF4EF', '#C7E0D1');
+    doc.font('Helvetica-Bold').fontSize(9).fillColor('#0F5132').text(
+      `What "${viewMult}x more views (+${bt.viewsGainPct}%)" means in plain terms`,
+      60,
+      394
+    );
+    doc.font('Helvetica').fontSize(8.8).fillColor('#1F2937').text(
+      `On the exact same ${inr(bt.budgetInr)} budget over unseen future posts, spending on ${bt.spendItRight.posts} targeted mid-tier posts generated ${views(bt.spendItRight.realizedViews)} realized views compared with ${views(bt.mostFollowed.realizedViews)} views from buying ${bt.mostFollowed.posts} mega-creator posts. The gap is driven primarily by higher post volume and lower cost per 1K views—not magic predictions.`,
+      60,
+      409,
+      { width: 475, lineGap: 2.5 }
+    );
+
+    sectionTitle(doc, 'Core Design Principles', 474);
+    const principles = [
+      ['Goal-first workflow', 'Starts from a plain sentence (goal + INR budget). Clarifies only choices that change spend.'],
+      ['Zero invented numbers', 'Language models parse intent and explain tradeoffs; every rupee, view range, and % comes from the trained server-side ML engine.'],
+      ['Three distinct postures', 'Conservative protects the 80% floor & keeps a 12%+ reserve; Balanced optimizes midpoint efficiency; Growth concentrates up to 3 posts on rising upside bets.'],
+      ['Privacy & fairness', 'All creator identities are anonymized (Creator 01–N). Outlier engagement flags are framed strictly as pre-booking verification checks.'],
+    ];
+    let py = doc.y;
+    for (const [k, body] of principles) {
+      doc.font('Helvetica-Bold').fontSize(9.5).fillColor('#111827').text(`${k}: `, 48, py, { continued: true, width: 499 });
+      doc.font('Helvetica').fontSize(9.5).fillColor('#4B5563').text(body, { lineGap: 2.5 });
+      py = doc.y + 8;
+    }
+
+    pageFooter(doc, `Spend It Right · Cutoff ${v.cutoffDate} · Anonymized public-schema dataset & CC-BY-4.0 Dexfluence benchmarks`);
+
+    // ==================== PAGE 2: Data, Splits & Market Benchmarks ====================
+    doc.addPage();
+    pageHeader(doc, 'Data Provenance, Chronological Splits & Benchmarks', 2);
+
+    sectionTitle(doc, 'Dataset & Strict Temporal Split', 68);
+    doc.font('Helvetica').fontSize(9.5).fillColor('#4B5563').text(
+      `${snapshot.datasetLabel}. The engine treats ${v.cutoffDate} as the planning cutoff date, splitting historical posts strictly forward in time with zero random shuffling so future outcomes never leak into training.`,
+      48,
+      doc.y,
+      { width: 499, lineGap: 2.5 }
+    );
+
+    // Split table
+    const tY = doc.y + 14;
+    doc.rect(48, tY, 499, 24).fill('#FAFBF9');
+    doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#374151');
+    doc.text('Split Window', 56, tY + 7);
+    doc.text('Posts', 225, tY + 7, { width: 55, align: 'right' });
+    doc.text('Role in Pipeline', 298, tY + 7, { width: 240 });
+
+    const splitRows = [
+      [`Train (through ${v.trainEndDate})`, String(v.trainPosts), 'Fits Ridge regression coefficients in log-lift space'],
+      [`Calibration (through ${v.calEndDate})`, String(v.calibrationPosts), 'Computes finite-sample 80% split-conformal quantile'],
+      [`Held-out Test (after ${v.cutoffDate})`, String(v.testPosts), 'Evaluates MAE, RMSE, 80% coverage & same-budget backtest'],
+    ];
+    let ry = tY + 24;
+    splitRows.forEach((r, idx) => {
+      if (idx === 2) doc.rect(48, ry, 499, 24).fill('#ECF4EF');
+      doc.moveTo(48, ry + 24).lineTo(547, ry + 24).lineWidth(0.5).strokeColor('#ECEFED').stroke();
+      doc.font('Helvetica-Bold').fontSize(8.5).fillColor(idx === 2 ? '#0F5132' : '#111827').text(r[0], 56, ry + 7);
+      doc.font('Helvetica').fontSize(8.5).fillColor('#111827').text(r[1], 225, ry + 7, { width: 55, align: 'right' });
+      doc.font('Helvetica').fontSize(8.5).fillColor('#4B5563').text(r[2], 298, ry + 7, { width: 240 });
+      ry += 24;
+    });
+
+    sectionTitle(doc, 'Leakage & Simulation Disclosures', ry + 22);
+    for (const cav of v.leakageCaveats) {
+      doc.font('Helvetica').fontSize(9).fillColor('#374151').text(`•  ${cav}`, 52, doc.y, { width: 492, lineGap: 2 });
+      doc.moveDown(0.35);
+    }
+
+    sectionTitle(doc, `External Reference: ${bm.sourceName}`, doc.y + 16);
+    doc.font('Helvetica').fontSize(8.8).fillColor('#4B5563').text(
+      `Source: ${bm.attribution} (${bm.license}, snapshot ${bm.generatedAt}). Aggregate benchmarks cover ${bm.totalIndexedCreators.toLocaleString('en-IN')} indexed Indian creators (${bm.byPlatform.youtube.toLocaleString('en-IN')} YouTube, ${bm.byPlatform.tiktok.toLocaleString('en-IN')} TikTok, ${bm.byPlatform.instagram.toLocaleString('en-IN')} Instagram).`,
+      48,
+      doc.y,
+      { width: 499, lineGap: 2 }
+    );
+
+    const bY = doc.y + 12;
+    doc.rect(48, bY, 499, 22).fill('#FAFBF9');
+    doc.font('Helvetica-Bold').fontSize(8).fillColor('#374151');
+    doc.text('Tier', 56, bY + 7);
+    doc.text('Followers', 120, bY + 7);
+    doc.text('Reel (INR)', 200, bY + 7, { width: 70, align: 'right' });
+    doc.text('YT Integ.', 280, bY + 7, { width: 75, align: 'right' });
+    doc.text('Median ER', 370, bY + 7, { width: 65, align: 'right' });
+    doc.text('Fake Prev.', 450, bY + 7, { width: 85, align: 'right' });
+
+    let by = bY + 22;
+    for (const tier of bm.tiers) {
+      doc.moveTo(48, by + 22).lineTo(547, by + 22).lineWidth(0.5).strokeColor('#ECEFED').stroke();
+      doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#111827').text(tier.tierLabel, 56, by + 6);
+      doc.font('Helvetica').fontSize(8.5).fillColor('#4B5563').text(tier.followersRange, 120, by + 6);
+      doc.text(inr(tier.reelRateInr), 200, by + 6, { width: 70, align: 'right' });
+      doc.text(tier.ytIntegrationRateInr ? inr(tier.ytIntegrationRateInr) : '—', 280, by + 6, { width: 75, align: 'right' });
+      doc.fillColor('#0F5132').text(`${tier.medianEngRatePct.toFixed(1)}%`, 370, by + 6, { width: 65, align: 'right' });
+      doc.fillColor('#92400E').text(`${tier.fakeFollowerPrevalencePct.toFixed(1)}%`, 450, by + 6, { width: 85, align: 'right' });
+      by += 22;
+    }
+
+    doc.roundedRect(48, by + 16, 499, 54, 6).fillAndStroke('#FEFBF3', '#E8D5A8');
+    doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#92400E').text('Mirror quality note (creators.csv)', 60, by + 26);
+    doc.font('Helvetica').fontSize(8).fillColor('#4B5563').text(
+      bm.mirrorAudit.summaryNote,
+      60,
+      by + 39,
+      { width: 475, lineGap: 1.8 }
+    );
+
+    pageFooter(doc, 'Zero real creator names or handles are stored anywhere in this report or application.');
+
+    // ==================== PAGE 3: Three-Agent Architecture & Weights ====================
+    doc.addPage();
+    pageHeader(doc, 'System Design & Three-Agent Architecture', 3);
+
+    sectionTitle(doc, 'Three Specialist Agents, One Decision', 68);
+
+    const agents = [
+      {
+        name: '1. Trend Scout — Damped Holt Exponential Smoothing',
+        body: 'Aggregates pre-cutoff weekly topic median views, applies damped Holt smoothing (alpha=0.48, beta=0.24, phi=0.85), and projects 4-week growth trajectories with uncertainty bands across 8 campaign categories.',
+      },
+      {
+        name: '2. Influencer Intel — Ridge Regression + Split-Conformal Intervals',
+        body: 'Predicts log-lift relative to each creator’s prior median using strictly pre-post features (format, Trend Scout growth, recent 3-vs-10 momentum, core topic match, short-reel pacing, sponsored ad load). Split conformal calibration scales interval width by sqrt(1 + 2.2 / (n_comparable + 1)) so low-history creators transparently show wider bands.',
+      },
+      {
+        name: '3. Campaign Auditor — Robust MAD Anomaly Signals',
+        body: 'Computes Modified Z-score on engagement-to-view rate, max-to-median spike ratio, comment diversity, weekly posting bursts, and recent ad saturation. Disagreements between growth forecasts and audit flags are surfaced explicitly via Pilot cap, Hold, Include full, or Exclude.',
+      },
+    ];
+
+    let ay = doc.y + 4;
+    for (const ag of agents) {
+      doc.roundedRect(48, ay, 499, 76, 6).fillAndStroke('#FAFBF9', '#E2E5E0');
+      doc.font('Helvetica-Bold').fontSize(10).fillColor('#0F5132').text(ag.name, 60, ay + 12, { width: 475 });
+      doc.font('Helvetica').fontSize(8.8).fillColor('#374151').text(ag.body, 60, ay + 29, { width: 475, lineGap: 2.2 });
+      ay += 88;
+    }
+
+    sectionTitle(doc, 'Learned Ridge Regression Coefficients', ay + 10);
+    doc.font('Helvetica').fontSize(8.5).fillColor('#6B7280').text(
+      'Positive weights lift predicted views above the creator’s prior median; negative weights reflect historical discounts.',
+      48,
+      doc.y
+    );
+
+    const wY = doc.y + 10;
+    doc.rect(48, wY, 499, 22).fill('#FAFBF9');
+    doc.font('Helvetica-Bold').fontSize(8).fillColor('#374151');
+    doc.text('Feature', 56, wY + 7);
+    doc.text('Weight', 210, wY + 7, { width: 55, align: 'right' });
+    doc.text('Effect Interpretation', 282, wY + 7, { width: 255 });
+
+    let wy = wY + 22;
+    for (const w of v.modelWeights) {
+      doc.moveTo(48, wy + 22).lineTo(547, wy + 22).lineWidth(0.4).strokeColor('#ECEFED').stroke();
+      doc.font('Helvetica-Bold').fontSize(8).fillColor('#111827').text(w.feature, 56, wy + 7, { width: 150 });
+      doc.font('Helvetica-Bold').fontSize(8).fillColor(w.weight > 0.02 ? '#0F5132' : w.weight < -0.02 ? '#991B1B' : '#4B5563')
+        .text(w.weight > 0 ? `+${w.weight.toFixed(3)}` : w.weight.toFixed(3), 210, wy + 7, { width: 55, align: 'right' });
+      doc.font('Helvetica').fontSize(7.8).fillColor('#4B5563').text(w.interpretation, 282, wy + 7, { width: 255 });
+      wy += 22;
+    }
+
+    pageFooter(doc, 'Features exclude raw snapshot follower count from log-lift regression to avoid look-ahead bias.');
+
+    // ==================== PAGE 4: Validation & Actual Worst Misses ====================
+    doc.addPage();
+    pageHeader(doc, 'Validation Results, Calibration & Real Miss Audit', 4);
+
+    sectionTitle(doc, 'Baseline Comparison (Unseen Future Test Posts)', 68);
+    const mY = doc.y + 4;
+    doc.rect(48, mY, 499, 22).fill('#FAFBF9');
+    doc.font('Helvetica-Bold').fontSize(8).fillColor('#374151');
+    doc.text('Method', 56, mY + 7);
+    doc.text('MAE', 285, mY + 7, { width: 55, align: 'right' });
+    doc.text('RMSE', 345, mY + 7, { width: 55, align: 'right' });
+    doc.text('Med APE', 410, mY + 7, { width: 55, align: 'right' });
+    doc.text('R2', 480, mY + 7, { width: 55, align: 'right' });
+
+    let my = mY + 22;
+    v.modelComparison.forEach((m, idx) => {
+      if (idx === 0) doc.rect(48, my, 499, 24).fill('#ECF4EF');
+      doc.moveTo(48, my + 24).lineTo(547, my + 24).lineWidth(0.5).strokeColor('#ECEFED').stroke();
+      doc.font('Helvetica-Bold').fontSize(8.2).fillColor('#111827').text(m.name, 56, my + 7, { width: 225 });
+      doc.font('Helvetica').fontSize(8.2).text(views(m.maeViews), 285, my + 7, { width: 55, align: 'right' });
+      doc.text(views(m.rmseViews), 345, my + 7, { width: 55, align: 'right' });
+      doc.text(`${m.medianApePct}%`, 410, my + 7, { width: 55, align: 'right' });
+      doc.text(String(m.rSquared), 480, my + 7, { width: 55, align: 'right' });
+      my += 24;
+    });
+
+    sectionTitle(doc, '80% Conformal Calibration Breakdown', my + 20);
+    doc.font('Helvetica').fontSize(9).fillColor('#374151').text(
+      `Empirical coverage: ${v.calibration.empiricalCoveragePct}% (nominal target 80%). ${v.calibration.belowLowPct}% of test posts landed below the lower bound and ${v.calibration.aboveHighPct}% broke above the upper bound. Average relative band width: ${v.calibration.avgRelativeWidthPct}%.`,
+      48,
+      doc.y,
+      { width: 499, lineGap: 2.2 }
+    );
+
+    const fmtY = doc.y + 10;
+    doc.rect(48, fmtY, 499, 20).fill('#FAFBF9');
+    doc.font('Helvetica-Bold').fontSize(8).fillColor('#374151');
+    doc.text('Segment / Format', 56, fmtY + 6);
+    doc.text('Test Posts', 240, fmtY + 6, { width: 65, align: 'right' });
+    doc.text('Coverage', 320, fmtY + 6, { width: 65, align: 'right' });
+    doc.text('Status Note', 405, fmtY + 6, { width: 135 });
+
+    let fy = fmtY + 20;
+    for (const tier of v.calibration.bySampleTier) {
+      doc.moveTo(48, fy + 20).lineTo(547, fy + 20).lineWidth(0.4).strokeColor('#ECEFED').stroke();
+      doc.font('Helvetica-Bold').fontSize(8).fillColor('#111827').text(tier.tier, 56, fy + 6);
+      doc.font('Helvetica').fontSize(8).fillColor('#4B5563').text(String(tier.count), 240, fy + 6, { width: 65, align: 'right' });
+      doc.fillColor('#0F5132').text(`${tier.coveragePct}%`, 320, fy + 6, { width: 65, align: 'right' });
+      doc.fillColor('#4B5563').text(`Avg width ${tier.avgWidthPct}%`, 405, fy + 6, { width: 135 });
+      fy += 20;
+    }
+    for (const f of v.calibration.byFormat) {
+      doc.moveTo(48, fy + 20).lineTo(547, fy + 20).lineWidth(0.4).strokeColor('#ECEFED').stroke();
+      doc.font('Helvetica').fontSize(8).fillColor('#374151').text(f.format.charAt(0).toUpperCase() + f.format.slice(1), 56, fy + 6);
+      doc.text(String(f.count), 240, fy + 6, { width: 65, align: 'right' });
+      doc.text(`${f.coveragePct}%`, 320, fy + 6, { width: 65, align: 'right' });
+      doc.fillColor('#6B7280').text(f.statusNote, 405, fy + 6, { width: 135 });
+      fy += 20;
+    }
+
+    sectionTitle(doc, 'Largest Individual Forecast Misses (Held-Out Test)', fy + 20);
+    doc.font('Helvetica').fontSize(8.2).fillColor('#6B7280').text(
+      'Showing the real worst percentage errors on unseen posts so reviewers can inspect where the model falls short.',
+      48,
+      doc.y
+    );
+
+    const wMY = doc.y + 8;
+    doc.rect(48, wMY, 499, 20).fill('#FAFBF9');
+    doc.font('Helvetica-Bold').fontSize(7.8).fillColor('#374151');
+    doc.text('Creator / Date', 56, wMY + 6);
+    doc.text('Format', 165, wMY + 6);
+    doc.text('Predicted 80%', 225, wMY + 6, { width: 85, align: 'right' });
+    doc.text('Actual', 320, wMY + 6, { width: 50, align: 'right' });
+    doc.text('Error', 378, wMY + 6, { width: 45, align: 'right' });
+    doc.text('Likely Driver', 432, wMY + 6, { width: 112 });
+
+    let wmy = wMY + 20;
+    for (const wm of v.worstMisses.slice(0, 6)) {
+      doc.moveTo(48, wmy + 26).lineTo(547, wmy + 26).lineWidth(0.4).strokeColor('#ECEFED').stroke();
+      doc.font('Helvetica-Bold').fontSize(7.8).fillColor('#111827').text(`${wm.creatorLabel}`, 56, wmy + 5);
+      doc.font('Helvetica').fontSize(7.2).fillColor('#6B7280').text(wm.postDate, 56, wmy + 14);
+      doc.font('Helvetica').fontSize(7.8).fillColor('#374151').text(wm.format, 165, wmy + 9);
+      doc.text(`${views(wm.predictedLow)}–${views(wm.predictedHigh)}`, 225, wmy + 9, { width: 85, align: 'right' });
+      doc.font('Helvetica-Bold').text(views(wm.actualViews), 320, wmy + 9, { width: 50, align: 'right' });
+      doc.fillColor(wm.direction === 'under_predicted' ? '#0F5132' : '#991B1B')
+        .text(`${wm.errorPct > 0 ? '+' : ''}${wm.errorPct}%`, 378, wmy + 9, { width: 45, align: 'right' });
+      doc.font('Helvetica').fontSize(7.1).fillColor('#4B5563').text(wm.reasonHint, 432, wmy + 5, { width: 112, lineGap: 1 });
+      wmy += 26;
+    }
+
+    pageFooter(doc, 'All error counts recompute automatically whenever a custom post-level CSV dataset is uploaded.');
+
+    // ==================== PAGE 5: Active Plan & Demo Walkthrough ====================
+    doc.addPage();
+    pageHeader(doc, 'Active Campaign Plan & 2-Minute Demo Walkthrough', 5);
+
+    if (plan) {
+      sectionTitle(doc, `Active Plan Snapshot (${plan.planId} · ${plan.intent.riskTolerance.toUpperCase()})`, 68);
+      doc.font('Helvetica').fontSize(9).fillColor('#374151').text(
+        `Goal: "${safePdf(plan.intent.summary)}" — Allocated ${inr(plan.totals.allocatedInr)} of ${inr(plan.totals.budgetInr)} (${inr(plan.totals.reserveInr)} reserve) across ${plan.totals.creatorCount} creators (${plan.totals.totalPosts} posts). Expected views: ${views(plan.totals.viewsLow)}–${views(plan.totals.viewsHigh)} (midpoint ${views(plan.totals.viewsPoint)}).`,
+        48,
+        doc.y,
+        { width: 499, lineGap: 2 }
+      );
+
+      const pY = doc.y + 10;
+      doc.rect(48, pY, 499, 20).fill('#FAFBF9');
+      doc.font('Helvetica-Bold').fontSize(7.8).fillColor('#374151');
+      doc.text('Creator', 56, pY + 6);
+      doc.text('Format', 148, pY + 6);
+      doc.text('Posts', 218, pY + 6, { width: 32, align: 'right' });
+      doc.text('Spend', 258, pY + 6, { width: 78, align: 'right' });
+      doc.text('80% Views Range', 348, pY + 6, { width: 95, align: 'right' });
+      doc.text('Check', 460, pY + 6, { width: 80, align: 'right' });
+
+      let rry = pY + 20;
+      for (const row of plan.selected.slice(0, 9)) {
+        doc.moveTo(48, rry + 20).lineTo(547, rry + 20).lineWidth(0.4).strokeColor('#ECEFED').stroke();
+        doc.font('Helvetica-Bold').fontSize(8).fillColor('#111827').text(row.creatorLabel, 56, rry + 6);
+        doc.font('Helvetica').fontSize(8).fillColor('#4B5563').text(row.recommendedFormat, 148, rry + 6);
+        doc.text(String(row.postsBooked), 218, rry + 6, { width: 32, align: 'right' });
+        doc.text(inr(row.totalSpendInr), 258, rry + 6, { width: 78, align: 'right' });
+        doc.text(`${views(row.predViewsLow)}–${views(row.predViewsHigh)}`, 348, rry + 6, { width: 95, align: 'right' });
+        doc.fillColor(row.auditStatus === 'clear' ? '#0F5132' : '#92400E')
+          .text(row.auditStatus === 'clear' ? 'Clear' : 'Verify', 460, rry + 6, { width: 80, align: 'right' });
+        rry += 20;
+      }
+
+      doc.y = rry + 18;
+    } else {
+      sectionTitle(doc, 'Active Plan Snapshot', 68);
+      doc.font('Helvetica').fontSize(9.5).fillColor('#4B5563').text(
+        'Generate a campaign plan in the Planner tab before downloading this PDF to embed the full creator-by-creator allocation table here.',
+        48,
+        doc.y,
+        { width: 499, lineGap: 2.5 }
+      );
+      doc.moveDown(1.2);
+    }
+
+    sectionTitle(doc, '2-Minute Demo Script', doc.y + 8);
+    const steps = [
+      ['0:00–0:25 · Goal-first brief', 'Enter "We are launching a lightweight sunscreen for college students and we have INR 10 lakh." No search filters or spreadsheets required.'],
+      ['0:25–0:55 · Strategy & disagreements', 'Switch Conservative -> Balanced -> Growth to show real allocation shifts, reserve buffers, and creator-level diffs. Open a Verification Brief for a flagged creator.'],
+      ['0:55–1:25 · Floating co-pilot', 'Click the floating chat bubble to ask "Why not Creator 01?" or "Cut budget to INR 6L" and watch the plan recompute from exact ML outputs.'],
+      ['1:25–2:00 · Honest proof & export', 'Open Validation to adjust the backtest budget, inspect real worst forecast misses, verify 80% coverage, and download this 5-page PDF.'],
+    ];
+    for (const [hdr, txt] of steps) {
+      doc.font('Helvetica-Bold').fontSize(9).fillColor('#111827').text(hdr, 48, doc.y, { width: 499 });
+      doc.font('Helvetica').fontSize(8.5).fillColor('#4B5563').text(txt, 48, doc.y + 1, { width: 499, lineGap: 2 });
+      doc.moveDown(0.5);
+    }
+
+    sectionTitle(doc, 'Reproducibility', doc.y + 8);
+    doc.roundedRect(48, doc.y, 499, 62, 6).fillAndStroke('#FAFBF9', '#E2E5E0');
+    doc.font('Courier').fontSize(8).fillColor('#111827').text(
+      'npm install\n# Optional: set GEMINI_API_KEY in .env for live LLM baseline & parsing\nnpm run dev     # Express API + ML Engine + Vite on http://localhost:3000\nnpm run build   # Production build',
+      60,
+      doc.y + 10,
+      { lineGap: 3 }
+    );
+
+    pageFooter(doc, `Generated ${new Date().toISOString().slice(0, 10)} · Spend It Right · Creator identities anonymized.`);
+
+    doc.end();
+  });
+}

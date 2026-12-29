@@ -1,0 +1,6 @@
+{
+  "name": "Spend It Right",
+  "description": "AI-native creator campaign planner combining Trend Scout, Influencer Intel, and Campaign Auditor with conformal prediction intervals and plain-language replanning.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
