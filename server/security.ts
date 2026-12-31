@@ -58,7 +58,8 @@ export function scrubPiiForLlm(text: string): string {
         return '[redacted-phone]';
       }
       return match;
-    });
+    })
+    .replace(/\b[6-9]\d{9}\b/g, (match) => (match.endsWith('00000') ? match : '[redacted-phone]'));
 }
 
 // Security headers tuned for React/Vite + Google Fonts + PDF/CSV blob downloads.

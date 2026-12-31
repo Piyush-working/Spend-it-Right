@@ -106,10 +106,10 @@ async function main() {
   assert.equal(verifyPlanSignature(signedPlan), true, 'Valid HMAC plan signature must verify');
   const tamperedPlan = { ...signedPlan, totals: { ...signedPlan.totals, viewsPoint: 999_999_999 } };
   assert.equal(verifyPlanSignature(tamperedPlan), false, 'Tampered plan payload must fail HMAC verification');
-  const scrubbed = scrubPiiForLlm('Budget Rs 1000000 email me at manager@example.com or +91 98765 43210');
+  const scrubbed = scrubPiiForLlm('Budget Rs 1000000 (Rs 10,00,000) email me at manager@example.com, +91 98765 43210, or 9876543210');
   assert.ok(!scrubbed.includes('manager@example.com'), 'Email must be scrubbed before LLM calls');
-  assert.ok(!scrubbed.includes('98765'), 'Phone number must be scrubbed before LLM calls');
-  assert.ok(scrubbed.includes('1000000'), 'Plain budget integer must be preserved');
+  assert.ok(!scrubbed.includes('98765'), 'Phone numbers must be scrubbed before LLM calls');
+  assert.ok(scrubbed.includes('1000000') && scrubbed.includes('10,00,000'), 'Plain and comma budget numbers must be preserved');
   console.log('[PASS] Security checks: HMAC signing/tamper rejection & PII redaction verified');
 
   // 8. Standalone 5-Page PDF Generation
