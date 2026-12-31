@@ -56,7 +56,7 @@ The app works without API keys using deterministic brief parsing, replies, optim
 | --- | --- | --- |
 | 1 | GitHub repository (documented code, system design, reproducibility) | This repository (`npm run verify` validates all 4 checks in one command) |
 | 2 | Live prototype (web app from goal to approved plan) | `npm run dev` / `Dockerfile` ready for one-click deploy |
-| 3 | Standalone 5-page PDF report | [docs/Spend-it-Right-5-Page-Report.pdf](docs/Spend-it-Right-5-Page-Report.pdf) (also generated live from the **Report** tab) |
+| 3 | Standalone 5-page PDF report | Generated live on demand from the **Report** tab (`GET` / `POST /api/report/pdf`) |
 
 ## System Design Diagram
 
