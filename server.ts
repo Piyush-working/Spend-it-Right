@@ -56,6 +56,7 @@ app.post('/api/plan/create', async (req, res) => {
     let intent: CampaignIntent;
     let rationale = '';
     let aiMode: 'gemini' | 'deterministic' = 'gemini';
+    let aiModel: string | undefined;
     let aiWarning: string | undefined;
 
     if (process.env.GEMINI_API_KEY) {
@@ -63,6 +64,10 @@ app.post('/api/plan/create', async (req, res) => {
         const parsed = await parseGoalWithGemini(rawGoal, snapshot);
         intent = parsed.intent;
         rationale = parsed.rationale;
+        aiModel = parsed.modelUsed;
+        if (parsed.fellBack && parsed.failoverNote) {
+          aiWarning = parsed.failoverNote;
+        }
       } catch (err) {
         aiMode = 'deterministic';
         aiWarning = err instanceof Error ? err.message : 'Language model call unavailable; parsed using deterministic rules.';
@@ -75,7 +80,7 @@ app.post('/api/plan/create', async (req, res) => {
     }
 
     const plan = buildCampaignPlan(intent, null);
-    res.json({ plan, rationale, aiMode, aiWarning });
+    res.json({ plan, rationale, aiMode, aiModel, aiWarning });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : 'Could not build campaign plan.' });
   }
@@ -111,6 +116,7 @@ app.post('/api/plan/followup', async (req, res) => {
       updatedIntentPatch: Partial<CampaignIntent>;
       replyText: string;
       referencedCreatorIds: string[];
+      modelUsed?: string;
     };
 
     if (process.env.GEMINI_API_KEY) {
@@ -139,6 +145,7 @@ app.post('/api/plan/followup', async (req, res) => {
       replyText: action.replyText,
       referencedCreatorIds: action.referencedCreatorIds,
       changes: action.shouldReplan ? nextPlan.diffFromPrevious || [] : [],
+      aiModel: action.modelUsed || null,
     });
   } catch (err) {
     res.status(500).json({

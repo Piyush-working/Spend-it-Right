@@ -21,11 +21,234 @@ function getAiClient(): GoogleGenAI {
 const VALID_TOPICS = TOPICS.map((t) => t.id);
 const VALID_FORMATS: ContentFormat[] = ['tutorial', 'review', 'routine', 'vlog', 'unboxing'];
 
+// Ordered failover chain: flagship first, then separate high-limit Flash-Lite, Flash, and Gemma buckets.
+// On Google's Free Tier, gemini-helium / gemini-3.8-flash share ~20 RPD caps, whereas Flash-Lite gets ~500 RPD
+// and each model family tracks quota independently.
+const DEFAULT_FALLBACK_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
+  'gemini-3.5-flash',
+  'gemini-3.8-flash',
+  'gemma-4-31b-it',
+  'gemma-4-26b-a4b-it',
+];
+
+const modelCooldownUntil = new Map<string, { until: number; reason: string }>();
+
+export function getModelChain(): string[] {
+  const primary = (process.env.GEMINI_MODEL || 'gemini-helium').trim();
+  const customFallbacks = process.env.GEMINI_FALLBACK_MODELS
+    ? process.env.GEMINI_FALLBACK_MODELS.split(',').map((m) => m.trim()).filter(Boolean)
+    : DEFAULT_FALLBACK_MODELS;
+  return Array.from(new Set([primary, ...customFallbacks].filter(Boolean)));
+}
+
+export function getModelFailoverStatus() {
+  const now = Date.now();
+  return getModelChain().map((model) => {
+    const cd = modelCooldownUntil.get(model);
+    const active = cd && cd.until > now;
+    return {
+      model,
+      available: !active,
+      cooldownUntil: active ? new Date(cd.until).toISOString() : null,
+      reason: active ? cd.reason : null,
+    };
+  });
+}
+
+function modelSupportsThinking(model: string): boolean {
+  return !model.toLowerCase().startsWith('gemma-');
+}
+
+function msUntilNextPacificMidnight(nowMs = Date.now()): number {
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/Los_Angeles',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(new Date(nowMs));
+    const h = Number(parts.find((p) => p.type === 'hour')?.value ?? 0);
+    const m = Number(parts.find((p) => p.type === 'minute')?.value ?? 0);
+    const s = Number(parts.find((p) => p.type === 'second')?.value ?? 0);
+    const elapsedSec = h * 3600 + m * 60 + s;
+    const remainingSec = Math.max(60, 86400 - elapsedSec + 30);
+    return remainingSec * 1000;
+  } catch {
+    return 60 * 60 * 1000;
+  }
+}
+
+function parseRetryDelayMs(errMessage: string): number | null {
+  const match = errMessage.match(/retry\s+in\s+(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?/i);
+  if (!match) return null;
+  const h = Number(match[1] || 0);
+  const m = Number(match[2] || 0);
+  const s = Number(match[3] || 0);
+  const totalMs = Math.round((h * 3600 + m * 60 + s) * 1000);
+  return totalMs > 0 ? totalMs : null;
+}
+
+function classifyError(err: unknown): { shouldFailover: boolean; cooldownMs: number; reason: string } {
+  const msg = err instanceof Error ? err.message : String(err);
+  const lower = msg.toLowerCase();
+
+  // Authentication / bad key errors won't be solved by switching models
+  if (lower.includes('api_key_invalid') || lower.includes('api key not valid') || lower.includes('permission_denied') && lower.includes('key')) {
+    return { shouldFailover: false, cooldownMs: 0, reason: msg };
+  }
+
+  const parsedRetry = parseRetryDelayMs(msg);
+  const isDailyQuota =
+    lower.includes('per day') ||
+    lower.includes('per_day') ||
+    lower.includes('rpd') ||
+    lower.includes('daily');
+  const isRateLimit =
+    isDailyQuota ||
+    lower.includes('429') ||
+    lower.includes('rate limit') ||
+    lower.includes('resource_exhausted') ||
+    lower.includes('quota exceeded');
+
+  if (isDailyQuota) {
+    // Gemini RPD resets at midnight Pacific Time; respect longer explicit retry if given.
+    const waitMs = Math.max(parsedRetry || 0, msUntilNextPacificMidnight());
+    return { shouldFailover: true, cooldownMs: waitMs, reason: 'daily quota exhausted' };
+  }
+
+  if (isRateLimit) {
+    return { shouldFailover: true, cooldownMs: Math.max(60_000, parsedRetry || 60_000), reason: 'rate limit (429)' };
+  }
+
+  if (lower.includes('503') || lower.includes('overloaded') || lower.includes('high demand') || lower.includes('unavailable') || lower.includes('500')) {
+    return { shouldFailover: true, cooldownMs: 2 * 60_000, reason: 'temporary overload (5xx)' };
+  }
+
+  if (lower.includes('404') || lower.includes('not found') || lower.includes('no longer available')) {
+    return { shouldFailover: true, cooldownMs: 6 * 60 * 60_000, reason: 'model unavailable (404)' };
+  }
+
+  return { shouldFailover: true, cooldownMs: 30_000, reason: 'request failed' };
+}
+
+function extractJsonText(raw: string | undefined): string {
+  const trimmed = (raw || '').trim();
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  return (fenced ? fenced[1] : trimmed).trim();
+}
+
+function isThinkingParamError(err: unknown): boolean {
+  const lower = (err instanceof Error ? err.message : String(err)).toLowerCase();
+  return lower.includes('thinking') || lower.includes('generation_config') || lower.includes('unsupported parameter');
+}
+
+interface StructuredCallResult {
+  text: string;
+  modelUsed: string;
+  fellBack: boolean;
+  failoverNote?: string;
+}
+
+async function createStructuredInteraction(params: {
+  system_instruction: string;
+  input: string;
+  schema: Record<string, unknown>;
+  thinkingLevel?: 'minimal' | 'low';
+}): Promise<StructuredCallResult> {
+  const ai = getAiClient();
+  const chain = getModelChain();
+  const now = Date.now();
+
+  // Prefer models not currently on cooldown; if all are cooling down, still try soonest-expiring first.
+  const ready = chain.filter((m) => (modelCooldownUntil.get(m)?.until ?? 0) <= now);
+  const candidates = ready.length > 0
+    ? ready
+    : [...chain].sort((a, b) => (modelCooldownUntil.get(a)?.until ?? 0) - (modelCooldownUntil.get(b)?.until ?? 0));
+
+  const primary = chain[0];
+  let lastError: unknown;
+  const skippedReasons: string[] = [];
+
+  for (const model of candidates) {
+    const baseReq = {
+      model,
+      system_instruction: params.system_instruction,
+      input: params.input,
+      response_format: { type: 'text' as const, mime_type: 'application/json' as const, schema: params.schema },
+      store: false,
+    };
+
+    const useThinking = Boolean(params.thinkingLevel && modelSupportsThinking(model));
+
+    try {
+      const interaction = await ai.interactions.create({
+        ...baseReq,
+        ...(useThinking ? { generation_config: { thinking_level: params.thinkingLevel } } : {}),
+      });
+      const text = extractJsonText(interaction.output_text);
+      if (!text) {
+        throw new Error(`Empty response from ${model}.`);
+      }
+      // Clear any stale cooldown on success.
+      modelCooldownUntil.delete(model);
+      const fellBack = model !== primary;
+      return {
+        text,
+        modelUsed: model,
+        fellBack,
+        failoverNote: fellBack
+          ? `Switched automatically from ${primary} to high-limit model ${model} (${skippedReasons[0] || modelCooldownUntil.get(primary)?.reason || 'quota cooldown'}).`
+          : undefined,
+      };
+    } catch (err) {
+      // Retry once without thinking_level if this specific model rejects generation_config.
+      if (useThinking && isThinkingParamError(err)) {
+        try {
+          const retry = await ai.interactions.create(baseReq);
+          const text = extractJsonText(retry.output_text);
+          if (text) {
+            modelCooldownUntil.delete(model);
+            const fellBack = model !== primary;
+            return {
+              text,
+              modelUsed: model,
+              fellBack,
+              failoverNote: fellBack
+                ? `Switched automatically from ${primary} to high-limit model ${model} (${skippedReasons[0] || modelCooldownUntil.get(primary)?.reason || 'quota cooldown'}).`
+                : undefined,
+            };
+          }
+        } catch (retryErr) {
+          err = retryErr;
+        }
+      }
+
+      lastError = err;
+      const classification = classifyError(err);
+      if (!classification.shouldFailover) {
+        throw err;
+      }
+      modelCooldownUntil.set(model, {
+        until: Date.now() + classification.cooldownMs,
+        reason: classification.reason,
+      });
+      skippedReasons.push(`${model}: ${classification.reason}`);
+      console.warn(`[ai-failover] ${model} failed (${classification.reason}); trying next model.`);
+    }
+  }
+
+  throw lastError instanceof Error
+    ? lastError
+    : new Error('All configured Gemini/Gemma models are temporarily unavailable.');
+}
+
 export async function parseGoalWithGemini(
   rawGoal: string,
   snapshot: EngineSnapshot
-): Promise<{ intent: CampaignIntent; rationale: string }> {
-  const ai = getAiClient();
+): Promise<{ intent: CampaignIntent; rationale: string; modelUsed: string; fellBack: boolean; failoverNote?: string }> {
   const topicCatalog = snapshot.trends
     .map((t) => `${t.topicId}: ${t.label} (4wk forecast ${t.forecastGrowthPct >= 0 ? '+' : ''}${t.forecastGrowthPct}%, ${t.momentumState})`)
     .join('\n');
@@ -76,8 +299,7 @@ export async function parseGoalWithGemini(
     ],
   };
 
-  const interaction = await ai.interactions.create({
-    model: 'gemini-helium',
+  const result = await createStructuredInteraction({
     system_instruction:
       'You are Spend It Right, a calm, sharp creator campaign strategist helping a non-technical brand manager. ' +
       'Convert their plain-language brief into structured planning parameters. ' +
@@ -87,12 +309,11 @@ export async function parseGoalWithGemini(
       `Manager brief:\n"${rawGoal}"\n\n` +
       `Available Trend Scout topic forecasts (pre-cutoff ${snapshot.cutoffDate}):\n${topicCatalog}\n\n` +
       `Return valid JSON matching the schema.`,
-    response_format: { type: 'text', mime_type: 'application/json', schema },
-    generation_config: { thinking_level: 'low' },
-    store: false,
+    schema,
+    thinkingLevel: 'low',
   });
 
-  const parsed = JSON.parse(interaction.output_text?.trim() || '{}');
+  const parsed = JSON.parse(result.text || '{}');
   const inferredTopics = (Array.isArray(parsed.inferredTopics) ? parsed.inferredTopics : [])
     .filter((id: string): id is TopicId => VALID_TOPICS.includes(id as TopicId));
   const preferredFormats = (Array.isArray(parsed.preferredFormats) ? parsed.preferredFormats : [])
@@ -137,6 +358,9 @@ export async function parseGoalWithGemini(
       clarifyingQuestion,
     },
     rationale: String(parsed.rationale || ''),
+    modelUsed: result.modelUsed,
+    fellBack: result.fellBack,
+    failoverNote: result.failoverNote,
   };
 }
 
@@ -145,6 +369,8 @@ export interface FollowupAction {
   shouldReplan: boolean;
   replyText: string;
   referencedCreatorIds: string[];
+  modelUsed?: string;
+  fellBack?: boolean;
 }
 
 export async function interpretFollowupWithGemini(
@@ -152,8 +378,6 @@ export async function interpretFollowupWithGemini(
   currentPlan: CampaignPlan,
   snapshot: EngineSnapshot
 ): Promise<FollowupAction> {
-  const ai = getAiClient();
-
   const creatorLedger = snapshot.predictions.map((p) => {
     const booked = currentPlan.selected.find((s) => s.creatorId === p.creatorId);
     const skipped = currentPlan.skipped.find((s) => s.creatorId === p.creatorId);
@@ -209,8 +433,7 @@ export async function interpretFollowupWithGemini(
     ],
   };
 
-  const interaction = await ai.interactions.create({
-    model: 'gemini-helium',
+  const result = await createStructuredInteraction({
     system_instruction:
       'You are the Spend It Right campaign co-pilot. Your job is to answer manager questions ("Why not Creator 01?", "Why is Creator 05 capped?") ' +
       'and translate manager pushback ("Cut budget to ₹6,00,000", "Hold suspicious creators", "Include Creator 19") into exact plan adjustments. ' +
@@ -224,12 +447,11 @@ export async function interpretFollowupWithGemini(
       `- Objective: ${currentPlan.intent.objective}, Risk tolerance: ${currentPlan.intent.riskTolerance}\n\n` +
       `ML Creator Ledger (exact model outputs):\n${JSON.stringify(creatorLedger)}\n\n` +
       `Manager message:\n"${message}"`,
-    response_format: { type: 'text', mime_type: 'application/json', schema },
-    generation_config: { thinking_level: 'low' },
-    store: false,
+    schema,
+    thinkingLevel: 'low',
   });
 
-  const parsed = JSON.parse(interaction.output_text?.trim() || '{}');
+  const parsed = JSON.parse(result.text || '{}');
   const patch: Partial<CampaignIntent> = {};
 
   if (Number(parsed.newBudgetInr) >= 100000) {
@@ -268,11 +490,12 @@ export async function interpretFollowupWithGemini(
     referencedCreatorIds: Array.isArray(parsed.referencedCreatorIds)
       ? parsed.referencedCreatorIds.filter((id: string) => validIds.has(id))
       : [],
+    modelUsed: result.modelUsed,
+    fellBack: result.fellBack,
   };
 }
 
 export async function runGeminiZeroShotBaseline(snapshot: EngineSnapshot) {
-  const ai = getAiClient();
   // Select 10 evenly spaced held-out test posts with strictly pre-post features
   const pool = snapshot.validation.scatterSample;
   const step = Math.max(1, Math.floor(pool.length / 10));
@@ -303,18 +526,16 @@ export async function runGeminiZeroShotBaseline(snapshot: EngineSnapshot) {
     },
   };
 
-  const interaction = await ai.interactions.create({
-    model: 'gemini-helium',
+  const result = await createStructuredInteraction({
     system_instruction:
       'You are acting as a zero-shot LLM baseline predictor for an ML evaluation benchmark. ' +
       'Given only pre-post metadata for each creator post, predict its likely total views as an integer. Return JSON array only.',
     input: `Predict views for each of these ${items.length} held-out future posts:\n${JSON.stringify(items)}`,
-    response_format: { type: 'text', mime_type: 'application/json', schema },
-    generation_config: { thinking_level: 'minimal' },
-    store: false,
+    schema,
+    thinkingLevel: 'minimal',
   });
 
-  const guesses = JSON.parse(interaction.output_text?.trim() || '[]') as Array<{ postId: string; guessedViews: number }>;
+  const guesses = JSON.parse(result.text || '[]') as Array<{ postId: string; guessedViews: number }>;
   const guessMap = new Map(guesses.map((g) => [g.postId, Number(g.guessedViews)]));
 
   let llmErrSum = 0;
@@ -338,11 +559,12 @@ export async function runGeminiZeroShotBaseline(snapshot: EngineSnapshot) {
   const llmMaeViews = Math.round(llmErrSum / count);
   const trainedMaeViews = Math.round(trainedErrSum / count);
   const recentAvgMaeViews = Math.round(recentErrSum / count);
+  const modelLabel = result.fellBack ? `live AI (${result.modelUsed})` : 'live Gemini';
 
   const summary =
     trainedMaeViews <= llmMaeViews
-      ? `On ${count} held-out posts, the trained Ridge model outperformed the live Gemini zero-shot guess by ${Math.round(((llmMaeViews - trainedMaeViews) / Math.max(1, llmMaeViews)) * 100)}% lower MAE.`
-      : `On this ${count}-post sample, the zero-shot LLM guess closely tracked our trained model (${llmMaeViews.toLocaleString('en-IN')} vs ${trainedMaeViews.toLocaleString('en-IN')} MAE).`;
+      ? `On ${count} held-out posts, the trained Ridge model outperformed the ${modelLabel} zero-shot guess by ${Math.round(((llmMaeViews - trainedMaeViews) / Math.max(1, llmMaeViews)) * 100)}% lower MAE.`
+      : `On this ${count}-post sample, the ${modelLabel} zero-shot guess closely tracked our trained model (${llmMaeViews.toLocaleString('en-IN')} vs ${trainedMaeViews.toLocaleString('en-IN')} MAE).`;
 
   return {
     sampleSize: count,
@@ -351,6 +573,6 @@ export async function runGeminiZeroShotBaseline(snapshot: EngineSnapshot) {
     recentAvgMaeViews,
     testedAt: new Date().toISOString(),
     summary,
+    modelUsed: result.modelUsed,
   };
 }
-
