@@ -35,6 +35,16 @@ export function downloadTextFile(filename: string, content: string, mimeType: st
   URL.revokeObjectURL(url);
 }
 
+function escapeCsvCell(value: string | number | null | undefined): string {
+  const raw = String(value ?? '');
+  // Prevent Excel/Sheets formula injection when opening untrusted/edited plan exports
+  const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  if (/[",\n\r]/.test(safe)) {
+    return `"${safe.replace(/"/g, '""')}"`;
+  }
+  return safe;
+}
+
 export function exportPlanToCsv(plan: CampaignPlan) {
   const header = [
     'creator_id',
@@ -55,25 +65,27 @@ export function exportPlanToCsv(plan: CampaignPlan) {
     'audit_status',
     'arbitration_action',
   ];
-  const rows = plan.selected.map((s) => [
-    s.creatorId,
-    s.creatorLabel,
-    `"${s.archetype}"`,
-    `"${s.topicLabel}"`,
-    s.recommendedFormat,
-    s.postsBooked,
-    s.unitFeeInr,
-    s.totalSpendInr,
-    s.budgetSharePct,
-    s.predViewsLow,
-    s.predViewsPoint,
-    s.predViewsHigh,
-    s.predEngPoint,
-    s.liftVsUsualPct,
-    s.certaintyLabel,
-    s.auditStatus,
-    `"${s.arbitrationAction || 'Standard allocation'}"`,
-  ]);
+  const rows = plan.selected.map((s) =>
+    [
+      s.creatorId,
+      s.creatorLabel,
+      s.archetype,
+      s.topicLabel,
+      s.recommendedFormat,
+      s.postsBooked,
+      s.unitFeeInr,
+      s.totalSpendInr,
+      s.budgetSharePct,
+      s.predViewsLow,
+      s.predViewsPoint,
+      s.predViewsHigh,
+      s.predEngPoint,
+      s.liftVsUsualPct,
+      s.certaintyLabel,
+      s.auditStatus,
+      s.arbitrationAction || 'Standard allocation',
+    ].map(escapeCsvCell)
+  );
   const csv = [header.join(','), ...rows.map((r) => r.join(','))].join('\n');
   downloadTextFile(`${plan.planId.toLowerCase()}_allocation.csv`, csv, 'text/csv;charset=utf-8;');
 }

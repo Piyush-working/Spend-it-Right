@@ -257,6 +257,7 @@ export interface BaselineComparison {
 
 export interface CampaignPlan {
   planId: string;
+  planSignature?: string;
   generatedAt: string;
   cutoffDate: string;
   dataSourceLabel: string;

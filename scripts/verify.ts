@@ -11,6 +11,7 @@ import {
   parseIntentHeuristic,
 } from '../server/ml/engine';
 import { buildReportPdfBuffer } from '../server/pdf/reportPdf';
+import { attachPlanSignature, scrubPiiForLlm, verifyPlanSignature } from '../server/security';
 
 function countPdfPages(buf: Buffer): number {
   const latin = buf.toString('latin1');
@@ -100,8 +101,19 @@ async function main() {
     `[PASS] Planner workflow: ${plan.totals.creatorCount} creators (${plan.totals.totalPosts} posts, ${plan.disagreements.length} disagreements), frontier=${frontier.length}, Rs 6L replan=Rs ${cutPlan.totals.allocatedInr.toLocaleString('en-IN')}`
   );
 
-  // 7. Standalone 5-Page PDF Generation
-  const pdfBuf = await buildReportPdfBuffer(snapshot, plan);
+  // 7. Security Integrity & PII Redaction Checks
+  const signedPlan = attachPlanSignature(plan);
+  assert.equal(verifyPlanSignature(signedPlan), true, 'Valid HMAC plan signature must verify');
+  const tamperedPlan = { ...signedPlan, totals: { ...signedPlan.totals, viewsPoint: 999_999_999 } };
+  assert.equal(verifyPlanSignature(tamperedPlan), false, 'Tampered plan payload must fail HMAC verification');
+  const scrubbed = scrubPiiForLlm('Budget Rs 1000000 email me at manager@example.com or +91 98765 43210');
+  assert.ok(!scrubbed.includes('manager@example.com'), 'Email must be scrubbed before LLM calls');
+  assert.ok(!scrubbed.includes('98765'), 'Phone number must be scrubbed before LLM calls');
+  assert.ok(scrubbed.includes('1000000'), 'Plain budget integer must be preserved');
+  console.log('[PASS] Security checks: HMAC signing/tamper rejection & PII redaction verified');
+
+  // 8. Standalone 5-Page PDF Generation
+  const pdfBuf = await buildReportPdfBuffer(snapshot, signedPlan);
   const pageCount = countPdfPages(pdfBuf);
   assert.equal(pageCount, 5, `Report PDF must be strictly 5 pages, got ${pageCount}`);
   assert.ok(pdfBuf.length > 5_000, 'Report PDF buffer unexpectedly small');

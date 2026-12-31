@@ -100,3 +100,11 @@ docker build -t spend-it-right .
 docker run -p 3000:3000 -e GEMINI_API_KEY=your_key -e YOUTUBE_API_KEY=your_key spend-it-right
 ```
 
+## Security & Privacy Hardening
+
+- **No login wall** by design so judges and non-technical managers can test the live prototype immediately from goal to approved plan.
+- **Tamper-evident plans & PDFs (`server/security.ts`):** Every server-computed plan is signed with HMAC-SHA256 (`planSignature`); `/api/report/pdf` rejects tampered payloads (`403`) and recomputes unsigned legacy payloads server-side so edited browser numbers cannot enter exported PDFs.
+- **Abuse & browser protection:** Security headers (CSP, `X-Frame-Options: DENY`, `nosniff`, HSTS in production), same-origin CSRF checks on mutations, tight JSON body limits (`120kb` default, `6mb` strictly for CSV upload), per-route rate limiters, PII redaction (emails/phones) before LLM calls, and CSV formula-injection escaping (`=`, `+`, `-`, `@` prefixes).
+- **Optional public-deployment locks (`.env.example`):** Set `ADMIN_API_TOKEN` to lock shared dataset mutation routes (`upload-csv`, `fetch-youtube`, `reset`, `run-llm-baseline`) and `PLAN_SIGNING_SECRET` to persist HMAC signatures across server restarts. Leave unset for open demo/reproducibility mode.
+
+
