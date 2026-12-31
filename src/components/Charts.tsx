@@ -84,7 +84,7 @@ export function Sparkline({
   });
   const d = pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
   const last = pts[pts.length - 1];
-  const color = tone === 'emerald' ? '#0F5132' : tone === 'crimson' ? '#991B1B' : '#64748B';
+  const color = tone === 'emerald' ? 'var(--theme-accent)' : tone === 'crimson' ? '#991B1B' : '#64748B';
 
   return (
     <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} className="shrink-0" aria-hidden="true">
@@ -108,7 +108,14 @@ export function BudgetAllocationBar({
   reserveInr: number;
 }) {
   const safeBudget = Math.max(1, budgetInr);
-  const clearPalette = ['#0F5132', '#1B6B44', '#2C8256', '#469A6E', '#67B089', '#8CC5A6'];
+  const clearPalette = [
+    'var(--theme-accent)',
+    'rgba(var(--theme-accent-rgb), 0.86)',
+    'rgba(var(--theme-accent-rgb), 0.72)',
+    'rgba(var(--theme-accent-rgb), 0.58)',
+    'rgba(var(--theme-accent-rgb), 0.44)',
+    'rgba(var(--theme-accent-rgb), 0.32)',
+  ];
 
   const segments = selected.map((s, idx) => ({
     key: s.creatorId,
@@ -211,9 +218,13 @@ export function TrendForecastChart({ trend }: { trend: TrendForecast }) {
   ].join(' ');
 
   const strokeColor =
-    trend.momentumState === 'rising' ? '#0F5132' : trend.momentumState === 'cooling' ? '#991B1B' : '#4B5563';
+    trend.momentumState === 'rising' ? 'var(--theme-accent)' : trend.momentumState === 'cooling' ? '#991B1B' : '#4B5563';
   const fillBand =
-    trend.momentumState === 'rising' ? 'rgba(15,81,50,0.14)' : trend.momentumState === 'cooling' ? 'rgba(153,27,27,0.12)' : 'rgba(75,85,99,0.12)';
+    trend.momentumState === 'rising'
+      ? 'rgba(var(--theme-accent-rgb), 0.14)'
+      : trend.momentumState === 'cooling'
+        ? 'rgba(153,27,27,0.12)'
+        : 'rgba(75,85,99,0.12)';
   const gradId = `trend-grad-${trend.topicId}`;
 
   const yTicks = [minVal, Math.round((minVal + maxVal) / 2), maxVal];
@@ -415,10 +426,10 @@ export function CalibrationScatterChart({
                 stroke={
                   isSelected
                     ? s.covered
-                      ? '#0F5132'
+                      ? 'var(--theme-accent)'
                       : '#991B1B'
                     : s.covered
-                      ? 'rgba(15,81,50,0.20)'
+                      ? 'rgba(var(--theme-accent-rgb), 0.22)'
                       : 'rgba(153,27,27,0.30)'
                 }
                 strokeWidth={isSelected ? 2.6 : 1.4}
@@ -428,14 +439,14 @@ export function CalibrationScatterChart({
                   cx={cx}
                   cy={cy}
                   r="8"
-                  fill={s.covered ? 'rgba(15,81,50,0.14)' : 'rgba(185,28,28,0.14)'}
+                  fill={s.covered ? 'rgba(var(--theme-accent-rgb), 0.14)' : 'rgba(185,28,28,0.14)'}
                 />
               )}
               <circle
                 cx={cx}
                 cy={cy}
                 r={isSelected ? 5 : 3.5}
-                fill={s.covered ? '#0F5132' : '#B91C1C'}
+                fill={s.covered ? 'var(--theme-accent)' : '#B91C1C'}
                 stroke={isSelected ? '#FFFFFF' : 'none'}
                 strokeWidth={isSelected ? 1.5 : 0}
                 fillOpacity={isSelected ? 1 : s.covered ? 0.8 : 0.92}
@@ -584,7 +595,7 @@ export function PortfolioFrontierChart({
         </text>
 
         {/* Connecting curve through the 3 AI strategies */}
-        <path d={frontierLine} fill="none" stroke="#0F5132" strokeOpacity="0.32" strokeWidth="2" strokeDasharray="3 3" />
+        <path d={frontierLine} fill="none" stroke="var(--theme-accent)" strokeOpacity="0.32" strokeWidth="2" strokeDasharray="3 3" />
 
         {points.map((p) => {
           const cx = xPos(p.viewsLow);
@@ -602,13 +613,13 @@ export function PortfolioFrontierChart({
                 if (!isMf) onSelectPosture(p.key as 'conservative' | 'balanced' | 'growth');
               }}
             >
-              {isActive && <circle cx={cx} cy={cy} r="10.5" fill="rgba(15,81,50,0.16)" />}
+              {isActive && <circle cx={cx} cy={cy} r="10.5" fill="rgba(var(--theme-accent-rgb), 0.16)" />}
               <circle
                 cx={cx}
                 cy={cy}
                 r={isActive ? 6 : isMf ? 4.5 : 5}
-                fill={isMf ? '#9CA3AF' : isActive ? '#0F5132' : '#FFFFFF'}
-                stroke={isMf ? '#6B7280' : '#0F5132'}
+                fill={isMf ? '#9CA3AF' : isActive ? 'var(--theme-accent)' : '#FFFFFF'}
+                stroke={isMf ? '#6B7280' : 'var(--theme-accent)'}
                 strokeWidth="2"
               >
                 <title>
@@ -709,7 +720,7 @@ export function CreatorHistoryChart({ history }: { history: CreatorHistoryRespon
           const cx = xPos(i);
           const cy = yPos(p.views);
           const isSpike = p.isOutlierSpike;
-          const color = isSpike ? '#B45309' : p.isSponsored ? '#64748B' : '#0F5132';
+          const color = isSpike ? '#B45309' : p.isSponsored ? '#64748B' : 'var(--theme-accent)';
           return (
             <circle
               key={p.postId}
@@ -734,8 +745,8 @@ export function CreatorHistoryChart({ history }: { history: CreatorHistoryRespon
           width={36}
           height={Math.max(4, yPos(history.predictedViewsLow) - yPos(history.predictedViewsHigh))}
           rx={4}
-          fill={history.auditStatus === 'clear' ? 'rgba(15,81,50,0.18)' : 'rgba(217,119,6,0.20)'}
-          stroke={history.auditStatus === 'clear' ? '#0F5132' : '#B45309'}
+          fill={history.auditStatus === 'clear' ? 'rgba(var(--theme-accent-rgb), 0.18)' : 'rgba(217,119,6,0.20)'}
+          stroke={history.auditStatus === 'clear' ? 'var(--theme-accent)' : '#B45309'}
           strokeWidth="1"
           strokeOpacity="0.55"
         />
@@ -744,7 +755,7 @@ export function CreatorHistoryChart({ history }: { history: CreatorHistoryRespon
           x2={fcastCenterX + 18}
           y1={yPos(history.predictedViewsPoint)}
           y2={yPos(history.predictedViewsPoint)}
-          stroke={history.auditStatus === 'clear' ? '#0F5132' : '#B45309'}
+          stroke={history.auditStatus === 'clear' ? 'var(--theme-accent)' : '#B45309'}
           strokeWidth="2.4"
         />
         <text x={fcastCenterX} y={height - 10} textAnchor="middle" className="fill-[#0F5132] text-[9.5px] font-mono">

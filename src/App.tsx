@@ -11,6 +11,7 @@ import {
 } from './components/MotionPrimitives';
 import { PlannerView } from './components/PlannerView';
 import { ReportView } from './components/ReportView';
+import { applyTheme, getInitialTheme, ThemeSwitcher, type ThemeId } from './components/ThemeSwitcher';
 import { ValidationView } from './components/ValidationView';
 
 type ActiveTab = 'planner' | 'validation' | 'data' | 'report';
@@ -71,6 +72,7 @@ export default function App() {
   });
   const [isOnline, setIsOnline] = useState<boolean>(() => (typeof navigator === 'undefined' ? true : navigator.onLine));
   const [justReconnected, setJustReconnected] = useState(false);
+  const [themeId, setThemeId] = useState<ThemeId>(() => getInitialTheme());
 
   const initial = loadSession();
   const [plan, setPlan] = useState<CampaignPlan | null>(initial.plan);
@@ -108,6 +110,10 @@ export default function App() {
   useEffect(() => {
     loadSnapshot();
   }, []);
+
+  useEffect(() => {
+    applyTheme(themeId);
+  }, [themeId]);
 
   useEffect(() => {
     let reconnectTimer: number | undefined;
@@ -361,12 +367,13 @@ export default function App() {
             className="font-display text-[17px] md:text-lg font-semibold tracking-[-0.02em] text-[#111827] whitespace-nowrap shrink-0 min-h-[44px] flex items-center gap-2 transition-opacity hover:opacity-80"
           >
             <span
-              className="flex h-6 w-6 items-center justify-center rounded-md bg-gradient-to-br from-[#166534] to-[#0F5132] shadow-sm"
+              className="flex h-6 w-6 items-center justify-center rounded-md shadow-sm"
+              style={{ backgroundImage: 'linear-gradient(135deg, var(--theme-accent), var(--theme-metal))' }}
               aria-hidden="true"
             >
               <svg viewBox="0 0 20 20" className="h-3.5 w-3.5" fill="none">
                 <path d="M4 13L8.2 9L11.2 11.8L16 6.5" stroke="#FFFFFF" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-                <circle cx="16" cy="6.5" r="1.6" fill="#6EE7B7" />
+                <circle cx="16" cy="6.5" r="1.6" fill="var(--theme-accent-bright)" />
               </svg>
             </span>
             Spend It Right
@@ -395,7 +402,8 @@ export default function App() {
             })}
           </nav>
 
-          <div className="flex shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
+            <ThemeSwitcher theme={themeId} onChange={setThemeId} />
             {plan && activeTab === 'planner' ? (
               <button
                 type="button"
@@ -422,10 +430,10 @@ export default function App() {
         {bootError || (!snapshot && !isOnline) ? (
           <OfflineScene
             isOffline={!isOnline}
-            title={!isOnline ? 'You appear to be offline' : 'Could not reach prediction engine'}
+            title={!isOnline ? 'Our models just lost Wi-Fi' : 'Could not reach prediction engine'}
             message={
               !isOnline
-                ? 'Your connection dropped before the forecast models could finish loading. Once you are back online, we will reconnect automatically.'
+                ? 'Even three trained ML agents can’t argue over a budget without internet. Your saved plan is tucked safely right here.'
                 : bootError || 'The backend server did not respond in time.'
             }
             onRetry={loadSnapshot}
@@ -434,7 +442,7 @@ export default function App() {
           <div className="mx-auto max-w-[1160px] px-4 sm:px-6 py-14 space-y-6 animate-rise">
             <div className="flex items-center justify-center gap-2.5 text-sm text-[#4B5563]">
               <Loader2 className="h-4 w-4 animate-spin text-[#0F5132]" />
-              <span>Training Trend Scout, Influencer Intel, and Campaign Auditor…</span>
+              <span>Convincing three algorithms to agree on one budget before lunch…</span>
             </div>
             <div className="grid gap-5 lg:grid-cols-12">
               <div className="lg:col-span-7 space-y-4">

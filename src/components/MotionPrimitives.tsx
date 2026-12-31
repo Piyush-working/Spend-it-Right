@@ -2,6 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import type { HTMLAttributes, ReactNode } from 'react';
 import { RefreshCw, Wifi, WifiOff } from 'lucide-react';
 
+const SPLASH_QUIPS = [
+  'Replacing 47 spreadsheet tabs with one calm decision',
+  'Politely double-checking vibes with actual math',
+  'Where follower counts stop getting all the credit',
+];
+
 /**
  * 3D Spatial Opening Reveal — pure CSS preserve-3d orbital system representing
  * Trend Scout, Influencer Intel, and Campaign Auditor converging into one plan.
@@ -19,6 +25,7 @@ export function OpeningSplash({
   const [minElapsed, setMinElapsed] = useState(false);
   const [exiting, setExiting] = useState(false);
   const [progress, setProgress] = useState(18);
+  const [quip] = useState(() => SPLASH_QUIPS[Math.floor(Math.random() * SPLASH_QUIPS.length)]);
 
   useEffect(() => {
     const t1 = setTimeout(() => setProgress(54), 260);
@@ -67,16 +74,17 @@ export function OpeningSplash({
       role="status"
       aria-label="Opening Spend It Right"
       onClick={dismissNow}
-      className={`no-print fixed inset-0 z-50 flex flex-col items-center justify-center overflow-hidden bg-[#0A110E] text-white cursor-pointer select-none transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+      style={{ backgroundColor: 'var(--theme-splash-bg)' }}
+      className={`no-print fixed inset-0 z-50 flex flex-col items-center justify-center overflow-hidden text-white cursor-pointer select-none transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${
         exiting ? 'opacity-0 scale-[1.045] pointer-events-none' : 'opacity-100 scale-100'
       }`}
     >
-      {/* Drifting emerald aurora glow */}
+      {/* Drifting luxury aurora glow */}
       <div
         className="splash-aurora pointer-events-none absolute inset-0"
         style={{
           background:
-            'radial-gradient(ellipse 52% 42% at 50% 42%, rgba(16, 185, 129, 0.24), transparent 68%), radial-gradient(ellipse 35% 30% at 32% 65%, rgba(15, 81, 50, 0.35), transparent 70%), radial-gradient(ellipse 32% 28% at 70% 30%, rgba(52, 211, 153, 0.14), transparent 68%)',
+            'radial-gradient(ellipse 52% 42% at 50% 42%, rgba(var(--theme-glow-rgb), 0.24), transparent 68%), radial-gradient(ellipse 35% 30% at 32% 65%, rgba(var(--theme-accent-rgb), 0.4), transparent 70%), radial-gradient(ellipse 32% 28% at 70% 30%, var(--theme-metal-soft), transparent 68%)',
         }}
       />
 
@@ -86,32 +94,35 @@ export function OpeningSplash({
       {/* 3D Orbital Agent Stage */}
       <div className="prism-stage relative flex h-56 w-56 sm:h-64 sm:w-64 items-center justify-center">
         {/* Ring A — Trend Scout */}
-        <div
-          className="orbit-ring-a absolute h-44 w-44 sm:h-52 sm:w-52 rounded-full border border-emerald-400/35"
-          style={{ boxShadow: '0 0 28px rgba(16,185,129,0.12) inset' }}
-        >
-          <span className="absolute -top-1.5 left-1/2 -translate-x-1/2 h-3 w-3 rounded-full bg-emerald-300 shadow-[0_0_16px_rgba(110,231,183,0.95)]" />
+        <div className="orbit-ring-a absolute h-44 w-44 sm:h-52 sm:w-52 rounded-full border">
+          <span
+            className="absolute -top-1.5 left-1/2 -translate-x-1/2 h-3 w-3 rounded-full"
+            style={{ backgroundColor: 'var(--theme-accent-bright)', boxShadow: '0 0 16px rgba(var(--theme-halo-rgb), 0.95)' }}
+          />
         </div>
 
         {/* Ring B — Influencer Intel */}
-        <div
-          className="orbit-ring-b absolute h-36 w-36 sm:h-44 sm:w-44 rounded-full border border-teal-300/30"
-          style={{ boxShadow: '0 0 24px rgba(45,212,191,0.1) inset' }}
-        >
+        <div className="orbit-ring-b absolute h-36 w-36 sm:h-44 sm:w-44 rounded-full border">
           <span className="absolute top-1/2 -right-1.5 -translate-y-1/2 h-2.5 w-2.5 rounded-full bg-white shadow-[0_0_14px_rgba(255,255,255,0.9)]" />
         </div>
 
         {/* Ring C — Campaign Auditor */}
-        <div className="orbit-ring-c absolute h-52 w-52 sm:h-60 sm:w-60 rounded-full border border-dashed border-emerald-200/20">
-          <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 h-2.5 w-2.5 rounded-full bg-emerald-500 shadow-[0_0_14px_rgba(16,185,129,0.95)]" />
+        <div
+          className="orbit-ring-c absolute h-52 w-52 sm:h-60 sm:w-60 rounded-full border border-dashed"
+          style={{ borderColor: 'var(--theme-metal-soft)' }}
+        >
+          <span
+            className="absolute -bottom-1 left-1/2 -translate-x-1/2 h-2.5 w-2.5 rounded-full"
+            style={{ backgroundColor: 'var(--theme-metal)', boxShadow: '0 0 14px var(--theme-metal)' }}
+          />
         </div>
 
         {/* Center 3D sculpted prism badge */}
-        <div className="prism-core relative flex h-20 w-20 sm:h-24 sm:w-24 items-center justify-center rounded-2xl border border-emerald-300/35 bg-gradient-to-br from-[#163628] via-[#0F5132] to-[#081A12] shadow-[0_24px_60px_-10px_rgba(16,185,129,0.48),inset_0_1px_1px_rgba(255,255,255,0.3)]">
+        <div className="prism-core relative flex h-20 w-20 sm:h-24 sm:w-24 items-center justify-center rounded-2xl border">
           <svg viewBox="0 0 40 40" className="h-10 w-10 sm:h-12 sm:w-12" fill="none" aria-hidden="true">
-            <path d="M20 5L34 13V27L20 35L6 27V13L20 5Z" stroke="#6EE7B7" strokeWidth="1.6" strokeLinejoin="round" opacity="0.6" />
+            <path d="M20 5L34 13V27L20 35L6 27V13L20 5Z" stroke="var(--theme-metal)" strokeWidth="1.6" strokeLinejoin="round" opacity="0.85" />
             <path d="M12 24L18 18L22 22L28 14" stroke="#FFFFFF" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
-            <circle cx="28" cy="14" r="2.6" fill="#6EE7B7" />
+            <circle cx="28" cy="14" r="2.6" fill="var(--theme-accent-bright)" />
           </svg>
         </div>
       </div>
@@ -121,19 +132,22 @@ export function OpeningSplash({
         <h1 className="splash-word font-display text-3xl sm:text-5xl font-semibold text-white">
           Spend It Right
         </h1>
-        <p className="splash-sub mt-2.5 text-xs sm:text-sm text-emerald-100/70 tracking-wide">
-          Trend Scout · Influencer Intel · Campaign Auditor
+        <p className="splash-sub mt-2.5 text-xs sm:text-sm text-white/75 tracking-wide">
+          {quip}
         </p>
 
         <div className="splash-sub mx-auto mt-6 w-56 sm:w-64">
           <div className="relative h-1 w-full overflow-hidden rounded-full bg-white/10">
             <div
-              className="h-full rounded-full bg-gradient-to-r from-emerald-500 via-emerald-300 to-teal-200 transition-all duration-500 ease-out"
-              style={{ width: `${progress}%` }}
+              className="h-full rounded-full transition-all duration-500 ease-out"
+              style={{
+                width: `${progress}%`,
+                backgroundImage: 'linear-gradient(90deg, var(--theme-accent-mid), var(--theme-accent-bright), var(--theme-metal))',
+              }}
             />
           </div>
-          <p className="mt-2.5 font-mono text-[10.5px] uppercase tracking-[0.18em] text-emerald-200/50">
-            {ready ? 'Engine ready' : offline ? 'Offline mode' : 'Loading forecast engine'}
+          <p className="mt-2.5 font-mono text-[10.5px] uppercase tracking-[0.18em] text-white/50">
+            {ready ? 'Engine ready — no spreadsheets harmed' : offline ? 'Offline mode' : 'Briefing three agents'}
           </p>
         </div>
       </div>
@@ -161,12 +175,12 @@ export function OfflineScene({
         {/* Expanding pulsing signal rings */}
         <span
           className={`offline-pulse-ring absolute h-32 w-32 rounded-full border ${
-            isOffline ? 'border-amber-500/45' : 'border-emerald-700/35'
+            isOffline ? 'border-amber-500/45' : 'border-[#0F5132]/35'
           }`}
         />
         <span
           className={`offline-pulse-ring absolute h-40 w-40 rounded-full border border-dashed ${
-            isOffline ? 'border-amber-500/25' : 'border-emerald-700/20'
+            isOffline ? 'border-amber-500/25' : 'border-[#0F5132]/20'
           }`}
           style={{ animationDelay: '0.65s' }}
         />
@@ -205,7 +219,7 @@ export function OfflineScene({
         />
       </div>
       <p className="mt-2 font-mono text-[11px] text-[#6B7280]">
-        {isOffline ? 'Waiting for connection to return…' : 'Check that the server is running'}
+        {isOffline ? 'Twiddling regression weights until you’re back…' : 'Check that the server is awake and caffeinated'}
       </p>
 
       <button
@@ -214,7 +228,7 @@ export function OfflineScene({
         className="btn-tactile mt-6 inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#0F5132] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#0B3D26]"
       >
         <RefreshCw className="h-4 w-4" />
-        Reconnect now
+        Try reconnecting
       </button>
     </div>
   );
@@ -242,30 +256,29 @@ export function OfflineToastBanner({
         className={`flex items-center gap-2.5 rounded-full border px-4 py-2 text-xs font-medium shadow-lg backdrop-blur-md ${
           isOffline
             ? 'border-amber-300/70 bg-[#1B160C]/92 text-amber-100'
-            : 'border-emerald-300/70 bg-[#0D1E16]/92 text-emerald-100'
+            : 'border-white/25 text-white'
         }`}
+        style={!isOffline ? { backgroundColor: 'var(--theme-obsidian)' } : undefined}
       >
         <span className="relative flex h-2.5 w-2.5">
           <span
-            className={`absolute inline-flex h-full w-full rounded-full opacity-75 animate-ping ${
-              isOffline ? 'bg-amber-400' : 'bg-emerald-400'
-            }`}
+            className="absolute inline-flex h-full w-full rounded-full opacity-75 animate-ping"
+            style={{ backgroundColor: isOffline ? '#FBBF24' : 'var(--theme-accent-bright)' }}
           />
           <span
-            className={`relative inline-flex h-2.5 w-2.5 rounded-full ${
-              isOffline ? 'bg-amber-400' : 'bg-emerald-400'
-            }`}
+            className="relative inline-flex h-2.5 w-2.5 rounded-full"
+            style={{ backgroundColor: isOffline ? '#FBBF24' : 'var(--theme-accent-bright)' }}
           />
         </span>
         {isOffline ? (
           <>
             <WifiOff className="h-3.5 w-3.5 text-amber-300" />
-            <span>No internet connection — your saved plan stays visible</span>
+            <span>Wi-Fi went for chai — your saved plan is safe right here</span>
           </>
         ) : (
           <>
-            <Wifi className="h-3.5 w-3.5 text-emerald-300" />
-            <span>Back online — live sync restored</span>
+            <Wifi className="h-3.5 w-3.5" style={{ color: 'var(--theme-accent-bright)' }} />
+            <span>Back online — spreadsheet-free planning resumed</span>
           </>
         )}
       </div>
@@ -274,13 +287,16 @@ export function OfflineToastBanner({
 }
 
 /**
- * Razor-thin animated emerald progress beam running beneath the sticky header during active requests.
+ * Razor-thin animated luxury progress beam running beneath the sticky header during active requests.
  */
 export function TopProgressBar({ active }: { active: boolean }) {
   if (!active) return null;
   return (
-    <div aria-hidden="true" className="no-print pointer-events-none fixed inset-x-0 top-[52px] md:top-16 z-40 h-[2.5px] overflow-hidden bg-emerald-900/10">
-      <div className="loading-rail-bar h-full w-1/2 rounded-full bg-gradient-to-r from-transparent via-[#0F5132] to-emerald-400" />
+    <div aria-hidden="true" className="no-print pointer-events-none fixed inset-x-0 top-[52px] md:top-16 z-40 h-[2.5px] overflow-hidden bg-black/5">
+      <div
+        className="loading-rail-bar h-full w-1/2 rounded-full"
+        style={{ backgroundImage: 'linear-gradient(90deg, transparent, var(--theme-accent), var(--theme-metal))' }}
+      />
     </div>
   );
 }

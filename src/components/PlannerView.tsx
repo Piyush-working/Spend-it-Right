@@ -339,13 +339,13 @@ export function PlannerView({
                   rows={3}
                   value={briefInput}
                   onChange={(e) => setBriefInput(e.target.value)}
-                  placeholder="Example: We are launching a sunscreen for college students and we have ₹10 lakh."
+                  placeholder="Example: We are launching a sunscreen for college students and we have ₹10 lakh. (Bonus points for zero guesswork.)"
                   className="mt-2 w-full resize-none rounded-xl border border-[#E2E5E0] bg-[#FAFBF9] px-4 py-3 text-[15px] leading-relaxed text-[#111827] placeholder:text-[#6B7280] focus:border-[#0F5132] focus:bg-white focus:outline-none transition-colors"
                 />
 
                 <div className="mt-3.5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <span className="text-xs text-[#6B7280]">
-                    No forms or filters. Every number traces to the trained model.
+                    No 14-filter search forms. We’ll skip the spreadsheet therapy and bring the math.
                   </span>
                   <button
                     type="submit"
@@ -370,10 +370,16 @@ export function PlannerView({
                   <div className="mt-4 rounded-xl border border-[#DCE1DA] bg-[#FAFBF9] p-3.5 space-y-2.5 animate-rise">
                     <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#E2E5E0]">
                       <div
-                        className="skeleton-shimmer h-full rounded-full bg-gradient-to-r from-[#0F5132] via-emerald-600 to-teal-400 transition-all duration-300 ease-out"
-                        style={{ width: `${Math.min(100, Math.max(18, (traceStage / TRACE_STEPS.length) * 100))}%` }}
+                        className="skeleton-shimmer h-full rounded-full transition-all duration-300 ease-out"
+                        style={{
+                          width: `${Math.min(100, Math.max(18, (traceStage / TRACE_STEPS.length) * 100))}%`,
+                          backgroundImage: 'linear-gradient(90deg, var(--theme-accent), var(--theme-accent-mid), var(--theme-metal))',
+                        }}
                       />
                     </div>
+                    <p className="text-[11px] italic text-[#6B7280]">
+                      Three models are politely debating your rupees…
+                    </p>
                     {TRACE_STEPS.map((step, idx) => {
                       const done = traceStage > idx + 1;
                       const active = traceStage === idx + 1;
@@ -417,7 +423,7 @@ export function PlannerView({
 
               {/* Starter briefs */}
               <div className="mt-5">
-                <p className="text-xs font-medium text-[#6B7280]">Try a starting brief</p>
+                <p className="text-xs font-medium text-[#6B7280]">Short on coffee? Pick a starting brief</p>
                 <div className="mt-2 flex flex-wrap gap-2">
                   {SAMPLE_BRIEFS.map((b) => (
                     <button
@@ -1728,7 +1734,7 @@ export function PlannerView({
               {isReplying && (
                 <div className="flex items-center gap-2 rounded-xl border border-[#ECEFED] bg-[#FAFBF9] px-3.5 py-2.5 text-xs text-[#4B5563]">
                   <Loader2 className="h-3.5 w-3.5 animate-spin text-[#0F5132]" />
-                  Checking model ledger and replanning…
+                  Checking the ledger so nobody invents a number…
                 </div>
               )}
             </div>
@@ -1752,7 +1758,7 @@ export function PlannerView({
                   type="text"
                   value={followupInput}
                   onChange={(e) => setFollowupInput(e.target.value)}
-                  placeholder="Ask or challenge the plan…"
+                  placeholder="Push back like a tough CMO…"
                   className="min-w-0 flex-1 rounded-lg border border-[#E2E5E0] bg-[#FAFBF9] px-3 py-2 text-xs text-[#111827] placeholder:text-[#6B7280] focus:border-[#0F5132] focus:bg-white focus:outline-none"
                 />
                 <button
@@ -1776,7 +1782,7 @@ export function PlannerView({
               onClick={() => setChatOpen(true)}
               className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-[#DCE1DA] bg-white px-3 py-1.5 text-xs font-medium text-[#111827] shadow-md transition-colors hover:border-[#0F5132] hover:text-[#0F5132]"
             >
-              Ask Co-Pilot
+              Challenge the plan
             </button>
           )}
           <button
