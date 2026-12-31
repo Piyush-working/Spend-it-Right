@@ -2,6 +2,13 @@ import { useEffect, useState } from 'react';
 import { BarChart3, CheckCircle2, Compass, Database, FileText, Loader2 } from 'lucide-react';
 import type { CampaignIntent, CampaignPlan, CopilotTurn, EngineSnapshot } from '../shared/types';
 import { DataModelView } from './components/DataModelView';
+import {
+  ClickRippleLayer,
+  OfflineScene,
+  OfflineToastBanner,
+  OpeningSplash,
+  TopProgressBar,
+} from './components/MotionPrimitives';
 import { PlannerView } from './components/PlannerView';
 import { ReportView } from './components/ReportView';
 import { ValidationView } from './components/ValidationView';
@@ -58,6 +65,12 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('planner');
   const [snapshot, setSnapshot] = useState<EngineSnapshot | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
+  const [showSplash, setShowSplash] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  });
+  const [isOnline, setIsOnline] = useState<boolean>(() => (typeof navigator === 'undefined' ? true : navigator.onLine));
+  const [justReconnected, setJustReconnected] = useState(false);
 
   const initial = loadSession();
   const [plan, setPlan] = useState<CampaignPlan | null>(initial.plan);
@@ -71,6 +84,18 @@ export default function App() {
   const [isReplying, setIsReplying] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const loadSnapshot = () => {
+    setBootError(null);
+    fetch('/api/snapshot')
+      .then(async (res) => {
+        const data = await parseJsonSafe(res, 'Could not load model snapshot.');
+        if (!res.ok) throw new Error(data.error || 'Could not load model snapshot.');
+        return data as EngineSnapshot;
+      })
+      .then((data) => setSnapshot(data))
+      .catch((err) => setBootError(err instanceof Error ? err.message : 'Unable to reach server.'));
+  };
+
   useEffect(() => {
     try {
       const payload: StoredSession = { plan, previousPlan, isPlanAPinned, turns, approvedAt };
@@ -81,15 +106,29 @@ export default function App() {
   }, [plan, previousPlan, isPlanAPinned, turns, approvedAt]);
 
   useEffect(() => {
-    fetch('/api/snapshot')
-      .then(async (res) => {
-        const data = await parseJsonSafe(res, 'Could not load model snapshot.');
-        if (!res.ok) throw new Error(data.error || 'Could not load model snapshot.');
-        return data as EngineSnapshot;
-      })
-      .then((data) => setSnapshot(data))
-      .catch((err) => setBootError(err instanceof Error ? err.message : 'Unable to reach server.'));
+    loadSnapshot();
   }, []);
+
+  useEffect(() => {
+    let reconnectTimer: number | undefined;
+    const handleOnline = () => {
+      setIsOnline(true);
+      setJustReconnected(true);
+      reconnectTimer = window.setTimeout(() => setJustReconnected(false), 3200);
+      if (!snapshot) loadSnapshot();
+    };
+    const handleOffline = () => {
+      setIsOnline(false);
+      setJustReconnected(false);
+    };
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+      if (reconnectTimer) window.clearTimeout(reconnectTimer);
+    };
+  }, [snapshot]);
 
   const handleCreatePlan = async (goal: string) => {
     setIsCreating(true);
@@ -299,15 +338,37 @@ export default function App() {
     { id: 'report', label: 'Report', mobileLabel: 'Report', icon: FileText },
   ];
 
+  const isBusy = !snapshot && !bootError ? true : isCreating || isReplying;
+
   return (
     <div className="min-h-screen bg-[#F7F8F6] text-[#111827] flex flex-col">
+      {showSplash && (
+        <OpeningSplash
+          ready={Boolean(snapshot)}
+          offline={!isOnline || Boolean(bootError)}
+          onComplete={() => setShowSplash(false)}
+        />
+      )}
+      <ClickRippleLayer />
+      <TopProgressBar active={isBusy} />
+      <OfflineToastBanner isOffline={!isOnline} justReconnected={justReconnected} />
+
       <header className="no-print sticky top-0 z-30 border-b border-[#E2E5E0] bg-[#FFFFFF]/95 backdrop-blur-md">
         <div className="mx-auto flex h-[52px] md:h-16 max-w-[1360px] items-center justify-between gap-4 md:gap-8 px-4 sm:px-6">
           <button
             type="button"
             onClick={() => setActiveTab('planner')}
-            className="font-display text-[17px] md:text-lg font-semibold tracking-[-0.02em] text-[#111827] whitespace-nowrap shrink-0 min-h-[44px] flex items-center"
+            className="font-display text-[17px] md:text-lg font-semibold tracking-[-0.02em] text-[#111827] whitespace-nowrap shrink-0 min-h-[44px] flex items-center gap-2 transition-opacity hover:opacity-80"
           >
+            <span
+              className="flex h-6 w-6 items-center justify-center rounded-md bg-gradient-to-br from-[#166534] to-[#0F5132] shadow-sm"
+              aria-hidden="true"
+            >
+              <svg viewBox="0 0 20 20" className="h-3.5 w-3.5" fill="none">
+                <path d="M4 13L8.2 9L11.2 11.8L16 6.5" stroke="#FFFFFF" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                <circle cx="16" cy="6.5" r="1.6" fill="#6EE7B7" />
+              </svg>
+            </span>
             Spend It Right
           </button>
 
@@ -319,12 +380,16 @@ export default function App() {
                   key={item.id}
                   type="button"
                   onClick={() => setActiveTab(item.id)}
-                  className={`relative py-2 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  className={`relative py-2 text-sm font-medium transition-all duration-200 whitespace-nowrap shrink-0 active:scale-[0.97] ${
                     active ? 'text-[#111827]' : 'text-[#6B7280] hover:text-[#111827]'
                   }`}
                 >
                   {item.label}
-                  {active && <span className="absolute right-0 bottom-0 left-0 h-[2px] bg-[#0F5132]" />}
+                  <span
+                    className={`absolute right-0 bottom-0 left-0 h-[2px] rounded-full bg-[#0F5132] origin-center transition-all duration-250 ease-out ${
+                      active ? 'scale-x-100 opacity-100' : 'scale-x-0 opacity-0'
+                    }`}
+                  />
                 </button>
               );
             })}
@@ -335,7 +400,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleApprovePlan}
-                className="inline-flex min-h-[38px] md:min-h-[36px] items-center gap-1.5 rounded-lg bg-[#0F5132] px-3.5 md:px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-[#0B3D26] active:scale-[0.98] whitespace-nowrap shrink-0"
+                className="btn-tactile inline-flex min-h-[38px] md:min-h-[36px] items-center gap-1.5 rounded-lg bg-[#0F5132] px-3.5 md:px-4 py-2 text-xs font-medium text-white hover:bg-[#0B3D26] whitespace-nowrap shrink-0"
               >
                 <CheckCircle2 className="h-3.5 w-3.5 md:hidden" />
                 {approvedAt ? 'Approved' : 'Approve Plan'}
@@ -344,7 +409,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setActiveTab('planner')}
-                className="inline-flex min-h-[38px] md:min-h-[36px] items-center rounded-lg bg-[#0F5132] px-3.5 md:px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-[#0B3D26] active:scale-[0.98] whitespace-nowrap shrink-0"
+                className="btn-tactile inline-flex min-h-[38px] md:min-h-[36px] items-center rounded-lg bg-[#0F5132] px-3.5 md:px-4 py-2 text-xs font-medium text-white hover:bg-[#0B3D26] whitespace-nowrap shrink-0"
               >
                 Open Planner
               </button>
@@ -354,52 +419,71 @@ export default function App() {
       </header>
 
       <main className="flex-1 pb-[76px] md:pb-0">
-        {bootError ? (
-          <div className="mx-auto max-w-xl px-6 py-20 text-center">
-            <h1 className="font-display text-2xl text-[#111827]">Could not load prediction engine</h1>
-            <p className="mt-2 text-sm text-[#4B5563]">{bootError}</p>
-            <button
-              type="button"
-              onClick={() => window.location.reload()}
-              className="mt-5 rounded-lg bg-[#0F5132] px-4 py-2 text-xs font-medium text-white"
-            >
-              Retry
-            </button>
-          </div>
+        {bootError || (!snapshot && !isOnline) ? (
+          <OfflineScene
+            isOffline={!isOnline}
+            title={!isOnline ? 'You appear to be offline' : 'Could not reach prediction engine'}
+            message={
+              !isOnline
+                ? 'Your connection dropped before the forecast models could finish loading. Once you are back online, we will reconnect automatically.'
+                : bootError || 'The backend server did not respond in time.'
+            }
+            onRetry={loadSnapshot}
+          />
         ) : !snapshot ? (
-          <div className="flex min-h-[60vh] items-center justify-center gap-2.5 text-sm text-[#4B5563]">
-            <Loader2 className="h-4 w-4 animate-spin text-[#0F5132]" />
-            <span>Training Trend Scout, Influencer Intel, and Campaign Auditor…</span>
+          <div className="mx-auto max-w-[1160px] px-4 sm:px-6 py-14 space-y-6 animate-rise">
+            <div className="flex items-center justify-center gap-2.5 text-sm text-[#4B5563]">
+              <Loader2 className="h-4 w-4 animate-spin text-[#0F5132]" />
+              <span>Training Trend Scout, Influencer Intel, and Campaign Auditor…</span>
+            </div>
+            <div className="grid gap-5 lg:grid-cols-12">
+              <div className="lg:col-span-7 space-y-4">
+                <div className="skeleton-shimmer h-10 w-3/4 rounded-xl bg-[#E8EBE6]" />
+                <div className="skeleton-shimmer h-5 w-1/2 rounded-lg bg-[#ECEFED]" />
+                <div className="skeleton-shimmer h-40 w-full rounded-2xl bg-[#E8EBE6]" />
+              </div>
+              <div className="lg:col-span-5">
+                <div className="skeleton-shimmer h-64 w-full rounded-2xl bg-[#E8EBE6]" />
+              </div>
+            </div>
           </div>
         ) : activeTab === 'planner' ? (
-          <PlannerView
-            snapshot={snapshot}
-            plan={plan}
-            previousPlan={previousPlan}
-            isPlanAPinned={isPlanAPinned}
-            turns={turns}
-            aiWarning={aiWarning}
-            approvedAt={approvedAt}
-            isCreating={isCreating}
-            isReplying={isReplying}
-            errorMsg={errorMsg}
-            onCreatePlan={handleCreatePlan}
-            onReplanDirect={handleReplanDirect}
-            onFollowup={handleFollowup}
-            onPinPlanA={handlePinPlanA}
-            onUnpinPlanA={handleUnpinPlanA}
-            onRevertPlan={handleRevertPlan}
-            onApprovePlan={handleApprovePlan}
-            onResetBrief={handleResetBrief}
-            onOpenReport={() => setActiveTab('report')}
-            onOpenValidation={() => setActiveTab('validation')}
-          />
+          <div key="planner" className="animate-rise">
+            <PlannerView
+              snapshot={snapshot}
+              plan={plan}
+              previousPlan={previousPlan}
+              isPlanAPinned={isPlanAPinned}
+              turns={turns}
+              aiWarning={aiWarning}
+              approvedAt={approvedAt}
+              isCreating={isCreating}
+              isReplying={isReplying}
+              errorMsg={errorMsg}
+              onCreatePlan={handleCreatePlan}
+              onReplanDirect={handleReplanDirect}
+              onFollowup={handleFollowup}
+              onPinPlanA={handlePinPlanA}
+              onUnpinPlanA={handleUnpinPlanA}
+              onRevertPlan={handleRevertPlan}
+              onApprovePlan={handleApprovePlan}
+              onResetBrief={handleResetBrief}
+              onOpenReport={() => setActiveTab('report')}
+              onOpenValidation={() => setActiveTab('validation')}
+            />
+          </div>
         ) : activeTab === 'validation' ? (
-          <ValidationView snapshot={snapshot} onSnapshotUpdated={handleSnapshotUpdated} />
+          <div key="validation" className="animate-rise">
+            <ValidationView snapshot={snapshot} onSnapshotUpdated={handleSnapshotUpdated} />
+          </div>
         ) : activeTab === 'data' ? (
-          <DataModelView snapshot={snapshot} onSnapshotUpdated={handleSnapshotUpdated} />
+          <div key="data" className="animate-rise">
+            <DataModelView snapshot={snapshot} onSnapshotUpdated={handleSnapshotUpdated} />
+          </div>
         ) : (
-          <ReportView snapshot={snapshot} plan={plan} />
+          <div key="report" className="animate-rise">
+            <ReportView snapshot={snapshot} plan={plan} />
+          </div>
         )}
       </main>
 
@@ -426,10 +510,15 @@ export default function App() {
                   setActiveTab(item.id);
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
-                className={`flex min-h-[48px] flex-col items-center justify-center gap-0.5 transition-colors active:scale-95 ${
+                className={`relative flex min-h-[48px] flex-col items-center justify-center gap-0.5 transition-all active:scale-95 ${
                   active ? 'text-[#0F5132]' : 'text-[#6B7280]'
                 }`}
               >
+                <span
+                  className={`absolute top-0 h-[2.5px] w-8 rounded-full bg-[#0F5132] transition-all duration-200 ${
+                    active ? 'scale-x-100 opacity-100' : 'scale-x-0 opacity-0'
+                  }`}
+                />
                 <Icon className={`h-5 w-5 ${active ? 'stroke-[2.25]' : 'stroke-[1.75]'}`} />
                 <span className="text-[10.5px] font-medium leading-none whitespace-nowrap">{item.mobileLabel}</span>
               </button>

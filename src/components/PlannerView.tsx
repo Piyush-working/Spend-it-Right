@@ -45,6 +45,7 @@ import {
   PortfolioFrontierChart,
   Sparkline,
 } from './Charts';
+import { TiltSurface } from './MotionPrimitives';
 
 const SAMPLE_BRIEFS = [
   {
@@ -349,7 +350,7 @@ export function PlannerView({
                   <button
                     type="submit"
                     disabled={isCreating || briefInput.trim().length < 6}
-                    className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-xl bg-[#0F5132] px-5 py-2.5 text-sm font-medium text-white transition-all hover:bg-[#0B3D26] active:scale-[0.98] disabled:opacity-50 whitespace-nowrap"
+                    className="btn-tactile inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-xl bg-[#0F5132] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#0B3D26] disabled:opacity-50 whitespace-nowrap"
                   >
                     {isCreating ? (
                       <>
@@ -366,18 +367,29 @@ export function PlannerView({
                 </div>
 
                 {isCreating && (
-                  <div className="mt-4 rounded-xl border border-[#DCE1DA] bg-[#FAFBF9] p-3.5 space-y-2">
+                  <div className="mt-4 rounded-xl border border-[#DCE1DA] bg-[#FAFBF9] p-3.5 space-y-2.5 animate-rise">
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#E2E5E0]">
+                      <div
+                        className="skeleton-shimmer h-full rounded-full bg-gradient-to-r from-[#0F5132] via-emerald-600 to-teal-400 transition-all duration-300 ease-out"
+                        style={{ width: `${Math.min(100, Math.max(18, (traceStage / TRACE_STEPS.length) * 100))}%` }}
+                      />
+                    </div>
                     {TRACE_STEPS.map((step, idx) => {
                       const done = traceStage > idx + 1;
                       const active = traceStage === idx + 1;
                       return (
-                        <div key={step} className="flex items-center gap-2.5 text-xs">
+                        <div
+                          key={step}
+                          className={`flex items-center gap-2.5 text-xs rounded-lg px-2 py-1 transition-all duration-200 ${
+                            active ? 'skeleton-shimmer bg-white border border-[#DCE1DA]' : ''
+                          }`}
+                        >
                           <span
-                            className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full ${
+                            className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full transition-transform duration-200 ${
                               done
-                                ? 'bg-[#0F5132] text-white'
+                                ? 'bg-[#0F5132] text-white scale-100'
                                 : active
-                                  ? 'border border-[#0F5132] bg-[#ECF4EF] text-[#0F5132]'
+                                  ? 'border border-[#0F5132] bg-[#ECF4EF] text-[#0F5132] scale-105'
                                   : 'border border-[#CBD1C9] bg-white'
                             }`}
                           >
@@ -412,7 +424,7 @@ export function PlannerView({
                       key={b.label}
                       type="button"
                       onClick={() => setBriefInput(b.text)}
-                      className="min-h-[38px] rounded-lg border border-[#E2E5E0] bg-white px-3.5 py-2 text-xs font-medium text-[#111827] transition-colors hover:border-[#0F5132] hover:bg-[#ECF4EF]/40 hover:text-[#0F5132] whitespace-nowrap"
+                      className="min-h-[38px] rounded-lg border border-[#E2E5E0] bg-white px-3.5 py-2 text-xs font-medium text-[#111827] transition-all duration-150 hover:-translate-y-0.5 hover:border-[#0F5132] hover:bg-[#ECF4EF]/40 hover:text-[#0F5132] hover:shadow-sm active:translate-y-0 active:scale-[0.97] whitespace-nowrap"
                     >
                       {b.label}
                     </button>
@@ -421,8 +433,8 @@ export function PlannerView({
               </div>
             </div>
 
-            {/* Right Column: Live Data Proof Brief Artifact */}
-            <div className="flex flex-col justify-between rounded-2xl border border-[#DCE1DA] bg-white p-6 sm:p-7 card-elevated lg:col-span-5">
+            {/* Right Column: Live Data Proof Brief Artifact (3D tilt + cursor spotlight) */}
+            <TiltSurface className="flex flex-col justify-between rounded-2xl border border-[#DCE1DA] bg-white p-6 sm:p-7 card-elevated lg:col-span-5">
               <div>
                 <div className="flex items-center justify-between border-b border-[#ECEFED] pb-4">
                   <span className="text-xs font-semibold text-[#111827]">Live engine snapshot</span>
@@ -493,12 +505,12 @@ export function PlannerView({
               <button
                 type="button"
                 onClick={onOpenValidation}
-                className="mt-5 inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-[#E2E5E0] bg-[#FAFBF9] px-4 py-2 text-xs font-medium text-[#111827] transition-colors hover:border-[#0F5132] hover:text-[#0F5132]"
+                className="mt-5 inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-[#E2E5E0] bg-[#FAFBF9] px-4 py-2 text-xs font-medium text-[#111827] transition-all duration-150 hover:-translate-y-0.5 hover:border-[#0F5132] hover:bg-[#ECF4EF]/45 hover:text-[#0F5132] active:translate-y-0 active:scale-[0.98]"
               >
                 Inspect all 4 validation checks
                 <ArrowRight className="h-3.5 w-3.5" />
               </button>
-            </div>
+            </TiltSurface>
           </div>
         </section>
 
@@ -1771,7 +1783,9 @@ export function PlannerView({
             type="button"
             onClick={() => setChatOpen((o) => !o)}
             aria-label={chatOpen ? 'Close plan assistant' : 'Ask about this plan'}
-            className="group relative flex h-14 w-14 items-center justify-center rounded-full border-2 border-white bg-[#1D9BF0] shadow-lg transition-transform hover:scale-105 active:scale-95"
+            className={`group relative flex h-14 w-14 items-center justify-center rounded-full border-2 border-white bg-[#1D9BF0] shadow-lg transition-transform duration-200 hover:scale-[1.08] active:scale-95 ${
+              !chatOpen ? 'copilot-halo' : ''
+            }`}
           >
             <img
               src="/assets/aistudio/chatbot_3649460_c2ecc5c8.png"
