@@ -409,9 +409,9 @@ export function buildReportPdfBuffer(snapshot: EngineSnapshot, plan?: CampaignPl
 
     pageFooter(doc, 'All error counts recompute automatically whenever a custom post-level CSV dataset is uploaded.');
 
-    // ==================== PAGE 5: Active Plan & Demo Walkthrough ====================
+    // ==================== PAGE 5: Active Plan, Rollout & Decision Limits ====================
     doc.addPage();
-    pageHeader(doc, 'Active Campaign Plan & 2-Minute Demo Walkthrough', 5);
+    pageHeader(doc, 'Active Campaign Plan, Rollout & Decision Limits', 5);
 
     if (plan) {
       sectionTitle(doc, `Active Plan Snapshot (${plan.planId} · ${plan.intent.riskTolerance.toUpperCase()})`, 68);
@@ -448,51 +448,73 @@ export function buildReportPdfBuffer(snapshot: EngineSnapshot, plan?: CampaignPl
       doc.text('Check', 460, pY + 6, { width: 80, align: 'right' });
 
       let rry = pY + 20;
-      for (const row of plan.selected.slice(0, 9)) {
-        doc.moveTo(48, rry + 20).lineTo(547, rry + 20).lineWidth(0.4).strokeColor('#ECEFED').stroke();
-        doc.font('Helvetica-Bold').fontSize(8).fillColor('#111827').text(safePdf(row.creatorLabel), 56, rry + 6);
-        doc.font('Helvetica').fontSize(8).fillColor('#4B5563').text(row.recommendedFormat, 148, rry + 6);
-        doc.text(String(row.postsBooked), 218, rry + 6, { width: 32, align: 'right' });
-        doc.text(inr(row.totalSpendInr), 258, rry + 6, { width: 78, align: 'right' });
-        doc.text(`${views(row.predViewsLow)}-${views(row.predViewsHigh)}`, 348, rry + 6, { width: 95, align: 'right' });
+      for (const row of plan.selected.slice(0, 14)) {
+        doc.moveTo(48, rry + 18).lineTo(547, rry + 18).lineWidth(0.4).strokeColor('#ECEFED').stroke();
+        doc.font('Helvetica-Bold').fontSize(7.8).fillColor('#111827').text(safePdf(row.creatorLabel), 56, rry + 5);
+        doc.font('Helvetica').fontSize(7.8).fillColor('#4B5563').text(row.recommendedFormat, 148, rry + 5);
+        doc.text(String(row.postsBooked), 218, rry + 5, { width: 32, align: 'right' });
+        doc.text(inr(row.totalSpendInr), 258, rry + 5, { width: 78, align: 'right' });
+        doc.text(`${views(row.predViewsLow)}-${views(row.predViewsHigh)}`, 348, rry + 5, { width: 95, align: 'right' });
         doc.fillColor(row.auditStatus === 'clear' ? '#0F5132' : '#92400E')
-          .text(row.auditStatus === 'clear' ? 'Clear' : 'Verify', 460, rry + 6, { width: 80, align: 'right' });
-        rry += 20;
+          .text(row.auditStatus === 'clear' ? 'Clear' : 'Verify', 460, rry + 5, { width: 80, align: 'right' });
+        rry += 18;
       }
 
       doc.y = rry + 18;
+
+      if (plan.rolloutPhases.length > 0 && doc.y < 600) {
+        sectionTitle(doc, 'Phased Rollout & Gate Conditions', doc.y);
+        const phaseStartY = doc.y + 2;
+        const boxW = 243;
+        plan.rolloutPhases.slice(0, 4).forEach((ph, idx) => {
+          const col = idx % 2;
+          const row = Math.floor(idx / 2);
+          const x = 48 + col * (boxW + 13);
+          const y = phaseStartY + row * 68;
+          if (y + 62 > 700) return;
+          doc.roundedRect(x, y, boxW, 60, 5).fillAndStroke('#FAFBF9', '#E2E5E0');
+          doc.font('Helvetica-Bold').fontSize(8.2).fillColor('#111827').text(safePdf(ph.phase), x + 10, y + 8, { width: 145 });
+          doc.font('Helvetica-Bold').fontSize(8).fillColor('#0F5132').text(inr(ph.spendInr), x + 158, y + 8, { width: 75, align: 'right' });
+          doc.font('Helvetica').fontSize(7.1).fillColor('#6B7280').text(safePdf(`${ph.windowLabel} · ${ph.postCount} posts`), x + 10, y + 20, { width: boxW - 20 });
+          doc.font('Helvetica').fontSize(7.3).fillColor('#374151').text(safePdf(ph.focus), x + 10, y + 31, { width: boxW - 20, height: 15, ellipsis: true });
+          doc.font('Helvetica').fontSize(6.9).fillColor('#6B7280').text(safePdf(`Gate: ${ph.gateCondition}`), x + 10, y + 45, { width: boxW - 20, height: 12, ellipsis: true });
+        });
+        doc.y = phaseStartY + Math.ceil(Math.min(plan.rolloutPhases.length, 4) / 2) * 68 + 8;
+      }
+
+      if (doc.y < 710) {
+        const colY = doc.y + 4;
+        doc.font('Helvetica-Bold').fontSize(9.5).fillColor('#111827').text('What Was Traded Off', 48, colY, { width: 240 });
+        doc.font('Helvetica-Bold').fontSize(9.5).fillColor('#111827').text('What Could Prove This Wrong', 307, colY, { width: 240 });
+
+        let ly = colY + 16;
+        for (const item of plan.tradeoffsGivenUp.slice(0, 3)) {
+          if (ly > 760) break;
+          doc.font('Helvetica').fontSize(7.8).fillColor('#4B5563').text(safePdf(`• ${item}`), 48, ly, { width: 240, lineGap: 1.5 });
+          ly = doc.y + 4;
+        }
+        let ryCol = colY + 16;
+        for (const item of plan.falsificationChecks.slice(0, 3)) {
+          if (ryCol > 760) break;
+          doc.font('Helvetica').fontSize(7.8).fillColor('#4B5563').text(safePdf(`• ${item}`), 307, ryCol, { width: 240, lineGap: 1.5 });
+          ryCol = doc.y + 4;
+        }
+      }
     } else {
-      sectionTitle(doc, 'Active Plan Snapshot', 68);
+      sectionTitle(doc, 'Active Plan & Known Model Limits', 68);
       doc.font('Helvetica').fontSize(9.5).fillColor('#4B5563').text(
-        'Generate a campaign plan in the Planner tab before downloading this PDF to embed the full creator-by-creator allocation table here.',
+        'No campaign plan is currently active. Generate a plan in the Planner tab to embed the creator-by-creator allocation table, rollout gates, and specific tradeoffs here.',
         48,
         doc.y,
         { width: 499, lineGap: 2.5 }
       );
-      doc.moveDown(1.2);
+      sectionTitle(doc, 'Known Failure Modes & Limits', doc.y + 20);
+      for (const fm of v.failureModes) {
+        doc.font('Helvetica-Bold').fontSize(9).fillColor('#111827').text(safePdf(`${fm.title} (${fm.metric})`), 48, doc.y, { width: 499 });
+        doc.font('Helvetica').fontSize(8.3).fillColor('#4B5563').text(safePdf(fm.explanation), 48, doc.y + 1, { width: 499, lineGap: 2 });
+        doc.moveDown(0.6);
+      }
     }
-
-    sectionTitle(doc, '2-Minute Demo Script', doc.y + 8);
-    const steps = [
-      ['0:00-0:25 · Goal-first brief', 'Enter "We are launching a lightweight sunscreen for college students and we have INR 10 lakh." Watch the live 3-agent pipeline trace build the plan without filters or spreadsheets.'],
-      ['0:25-0:55 · Strategy frontier & disagreements', 'Click Conservative, Balanced, and Growth dots on the Strategy Frontier chart to inspect reserve buffers and creator-level diffs. Expand any creator row to inspect their pre-cutoff post timeline and 80% forecast band.'],
-      ['0:55-1:25 · Floating co-pilot', 'Click the floating chat bubble to ask "Swap Creator 01 for Creator 04" or "Cut budget to INR 6L" and watch the plan recompute from exact ML outputs.'],
-      ['1:25-2:00 · Honest proof & export', 'Open Validation to click individual scatter dots, adjust the backtest budget, verify 80% coverage, and download this standalone 5-page PDF.'],
-    ];
-    for (const [hdr, txt] of steps) {
-      doc.font('Helvetica-Bold').fontSize(9).fillColor('#111827').text(hdr, 48, doc.y, { width: 499 });
-      doc.font('Helvetica').fontSize(8.5).fillColor('#4B5563').text(txt, 48, doc.y + 1, { width: 499, lineGap: 2 });
-      doc.moveDown(0.5);
-    }
-
-    sectionTitle(doc, 'Reproducibility', doc.y + 8);
-    doc.roundedRect(48, doc.y, 499, 68, 6).fillAndStroke('#FAFBF9', '#E2E5E0');
-    doc.font('Courier').fontSize(7.8).fillColor('#111827').text(
-      'npm install --legacy-peer-deps\n# Optional: set GEMINI_API_KEY and/or YOUTUBE_API_KEY in .env\nnpm run verify  # Runs all 4 validation checks + 5-page PDF test\nnpm run dev     # Express API + ML Engine + Vite on http://localhost:3000\nnpm run build   # Production client + server build into dist/',
-      60,
-      doc.y + 9,
-      { lineGap: 2.6 }
-    );
 
     pageFooter(doc, `Generated ${new Date().toISOString().slice(0, 10)} · Spend It Right · Creator identities anonymized.`);
 

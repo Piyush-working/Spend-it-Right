@@ -360,54 +360,117 @@ export function ReportView({ snapshot, plan }: ReportViewProps) {
         </div>
       </article>
 
-      {/* PAGE 5: Active Plan Snapshot & 2-Minute Demo Script */}
+      {/* PAGE 5: Active Plan Snapshot, Rollout & Decision Limits */}
       <article className="print-page rounded-xl border border-[#E2E5E0] bg-white p-8 sm:p-10">
         <div className="flex items-center justify-between border-b border-[#ECEFED] pb-4 text-xs text-[#6B7280]">
-          <span>Reproducibility & 2-Minute Demo Walkthrough</span>
+          <span>Active Campaign Plan, Rollout &amp; Decision Limits</span>
           <span className="font-mono">Page 5 of 5</span>
         </div>
 
-        <h2 className="mt-6 font-display text-2xl text-[#111827]">2-Minute Demo Script</h2>
-        <ol className="mt-4 space-y-2.5 text-xs leading-relaxed text-[#374151] list-decimal list-inside">
-          <li>
-            <strong>0:00–0:25 — Goal-first brief:</strong> Paste “We are launching a lightweight sunscreen for college
-            students and we have ₹10 lakh.” Watch the live 3-agent trace build the plan without filters or spreadsheets.
-          </li>
-          <li>
-            <strong>0:25–0:55 — Strategy frontier &amp; timelines:</strong> Click Conservative, Balanced, and Growth dots
-            on the Strategy Frontier chart to inspect reserve buffers and creator-level diffs. Expand any creator row to
-            view their pre-cutoff post timeline and 80% forecast band.
-          </li>
-          <li>
-            <strong>0:55–1:25 — Floating co-pilot:</strong> Open the floating chat bubble to ask “Swap Creator 01 for
-            Creator 04” or “Cut the budget to ₹6,00,000” and watch the plan recompute from exact ML outputs.
-          </li>
-          <li>
-            <strong>1:25–2:00 — Honest proof &amp; PDF export:</strong> Open Validation to click individual scatter
-            dots, adjust the backtest budget, compare realized views bars, and download this standalone 5-page PDF.
-          </li>
-        </ol>
-
-        <h3 className="mt-8 text-sm font-semibold text-[#111827]">How to Reproduce Locally</h3>
-        <pre className="mt-2 rounded-lg border border-[#E2E5E0] bg-[#FAFBF9] p-3.5 font-mono text-[11px] text-[#111827] overflow-x-auto">
-{`npm install
-# Configure GEMINI_API_KEY in .env (optional for live LLM baseline & parsing)
-npm run dev      # Starts Express API + ML engine + Vite on port 3000
-npm run build    # Produces production dist/ client & server bundle`}
-        </pre>
-
-        {plan && (
-          <div className="mt-6 border-t border-[#ECEFED] pt-5 text-xs text-[#4B5563] space-y-1.5">
-            <p className="font-semibold text-[#111827]">
-              Current Active Plan Snapshot ({plan.planId} · {plan.intent.riskTolerance})
+        {plan ? (
+          <>
+            <h2 className="mt-6 font-display text-2xl text-[#111827]">
+              Active Plan Snapshot ({plan.planId} · {plan.intent.riskTolerance})
+            </h2>
+            <p className="mt-2 text-xs leading-relaxed text-[#4B5563]">
+              Goal: “{plan.intent.summary}” — Allocated <strong>{formatInr(plan.totals.allocatedInr)}</strong> of{' '}
+              <strong>{formatInr(plan.totals.budgetInr)}</strong> ({formatInr(plan.totals.reserveInr)} reserve) across{' '}
+              <strong>{plan.totals.creatorCount}</strong> creators ({plan.totals.totalPosts} posts). Expected 80% views
+              range: <strong>{formatViews(plan.totals.viewsLow)}–{formatViews(plan.totals.viewsHigh)}</strong> (midpoint{' '}
+              {formatViews(plan.totals.viewsPoint)}).
             </p>
-            <p>
-              Goal: “{plan.intent.summary}” · Allocated {formatInr(plan.totals.allocatedInr)} of{' '}
-              {formatInr(plan.totals.budgetInr)} ({formatInr(plan.totals.reserveInr)} reserve) across{' '}
-              {plan.totals.creatorCount} creators ({plan.totals.totalPosts} posts) · Expected views:{' '}
-              {formatViews(plan.totals.viewsLow)}–{formatViews(plan.totals.viewsHigh)}.
+
+            <div className="mt-4 overflow-x-auto">
+              <table className="w-full border-collapse text-left text-xs">
+                <thead>
+                  <tr className="border-b border-[#E2E5E0] text-[#6B7280]">
+                    <th className="py-2">Creator</th>
+                    <th className="py-2">Format</th>
+                    <th className="py-2 text-right">Posts</th>
+                    <th className="py-2 text-right">Spend</th>
+                    <th className="py-2 text-right">80% Views Range</th>
+                    <th className="py-2 text-right">Check</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#ECEFED] font-mono tabular-nums">
+                  {plan.selected.slice(0, 14).map((row) => (
+                    <tr key={row.creatorId}>
+                      <td className="py-2 font-sans font-medium text-[#111827]">{row.creatorLabel}</td>
+                      <td className="py-2 font-sans capitalize text-[#4B5563]">{row.recommendedFormat}</td>
+                      <td className="py-2 text-right">{row.postsBooked}</td>
+                      <td className="py-2 text-right">{formatInr(row.totalSpendInr)}</td>
+                      <td className="py-2 text-right text-[#4B5563]">
+                        {formatViews(row.predViewsLow)}–{formatViews(row.predViewsHigh)}
+                      </td>
+                      <td
+                        className={`py-2 text-right font-sans font-medium ${
+                          row.auditStatus === 'clear' ? 'text-[#0F5132]' : 'text-[#92400E]'
+                        }`}
+                      >
+                        {row.auditStatus === 'clear' ? 'Clear' : 'Verify'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {plan.rolloutPhases.length > 0 && (
+              <div className="mt-6 border-t border-[#ECEFED] pt-5">
+                <h3 className="text-sm font-semibold text-[#111827]">Phased Rollout &amp; Gate Conditions</h3>
+                <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                  {plan.rolloutPhases.slice(0, 4).map((ph) => (
+                    <div key={ph.phase} className="rounded-lg border border-[#E2E5E0] bg-[#FAFBF9] p-3 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-[#111827]">{ph.phase}</span>
+                        <span className="font-mono text-[#0F5132]">{formatInr(ph.spendInr)}</span>
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-[#6B7280]">{ph.windowLabel} · {ph.postCount} posts</p>
+                      <p className="mt-1.5 text-[#374151]">{ph.focus}</p>
+                      <p className="mt-1 text-[11px] text-[#6B7280]">Gate: {ph.gateCondition}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="mt-6 grid gap-5 sm:grid-cols-2 border-t border-[#ECEFED] pt-5 text-xs">
+              <div>
+                <h3 className="font-semibold text-[#111827]">What Was Traded Off</h3>
+                <ul className="mt-2 space-y-1.5 leading-relaxed text-[#4B5563]">
+                  {plan.tradeoffsGivenUp.slice(0, 3).map((t, i) => (
+                    <li key={i}>• {t}</li>
+                  ))}
+                </ul>
+              </div>
+              <div>
+                <h3 className="font-semibold text-[#111827]">What Could Prove This Plan Wrong</h3>
+                <ul className="mt-2 space-y-1.5 leading-relaxed text-[#4B5563]">
+                  {plan.falsificationChecks.slice(0, 3).map((f, i) => (
+                    <li key={i}>• {f}</li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          </>
+        ) : (
+          <>
+            <h2 className="mt-6 font-display text-2xl text-[#111827]">Active Plan &amp; Known Model Limits</h2>
+            <p className="mt-2 text-xs leading-relaxed text-[#4B5563]">
+              No campaign plan is currently active. Create a plan in the Planner tab to populate this page with the
+              creator-by-creator allocation table, rollout schedule, and specific tradeoffs.
             </p>
-          </div>
+            <div className="mt-6 border-t border-[#ECEFED] pt-5">
+              <h3 className="text-sm font-semibold text-[#111827]">Known Failure Modes &amp; Limits</h3>
+              <ul className="mt-3 space-y-2.5 text-xs leading-relaxed text-[#4B5563]">
+                {v.failureModes.map((fm) => (
+                  <li key={fm.title}>
+                    <strong className="text-[#111827]">{fm.title}</strong> ({fm.metric}): {fm.explanation}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </>
         )}
       </article>
     </div>
