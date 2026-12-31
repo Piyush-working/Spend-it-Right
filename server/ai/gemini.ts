@@ -43,20 +43,6 @@ export function getModelChain(): string[] {
   return Array.from(new Set([primary, ...customFallbacks].filter(Boolean)));
 }
 
-export function getModelFailoverStatus() {
-  const now = Date.now();
-  return getModelChain().map((model) => {
-    const cd = modelCooldownUntil.get(model);
-    const active = cd && cd.until > now;
-    return {
-      model,
-      available: !active,
-      cooldownUntil: active ? new Date(cd.until).toISOString() : null,
-      reason: active ? cd.reason : null,
-    };
-  });
-}
-
 function modelSupportsThinking(model: string): boolean {
   return !model.toLowerCase().startsWith('gemma-');
 }

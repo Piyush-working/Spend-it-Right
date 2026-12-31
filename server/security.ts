@@ -24,7 +24,7 @@ function stableStringify(value: unknown): string {
   return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify(obj[k])}`).join(',')}}`;
 }
 
-export function signPlanPayload(plan: CampaignPlan): string {
+function signPlanPayload(plan: CampaignPlan): string {
   const payload = stableStringify(plan);
   return createHmac('sha256', getSigningSecret()).update(payload).digest('hex');
 }

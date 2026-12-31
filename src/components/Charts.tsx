@@ -812,7 +812,10 @@ export function BacktestCompareChart({ backtest }: { backtest: ValidationMetrics
       mfVal: backtest.mostFollowed.costPer1kViews,
       sirText: formatInr(backtest.spendItRight.costPer1kViews),
       mfText: formatInr(backtest.mostFollowed.costPer1kViews),
-      badge: `${backtest.cpmReductionPct}% lower`,
+      badge:
+        backtest.cpmReductionPct >= 0
+          ? `${backtest.cpmReductionPct}% lower`
+          : `${Math.abs(backtest.cpmReductionPct)}% higher`,
     },
   ];
 

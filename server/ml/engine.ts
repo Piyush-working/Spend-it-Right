@@ -23,8 +23,6 @@ import {
 import {
   CAL_END_WEEK,
   CUTOFF_DATE,
-  generateBenchmarkDataset,
-  START_DATE,
   TOPICS,
   TRAIN_END_DATE,
   TRAIN_END_WEEK,
@@ -98,18 +96,6 @@ function median(values: number[]): number {
   const sorted = [...values].sort((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
   return sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
-}
-
-function quantile(values: number[], q: number): number {
-  if (values.length === 0) return 0;
-  const sorted = [...values].sort((a, b) => a - b);
-  const pos = (sorted.length - 1) * q;
-  const base = Math.floor(pos);
-  const rest = pos - base;
-  if (sorted[base + 1] !== undefined) {
-    return sorted[base] + rest * (sorted[base + 1] - sorted[base]);
-  }
-  return sorted[base];
 }
 
 function mean(values: number[]): number {
@@ -435,7 +421,6 @@ function trainPipeline(
 ): TrainedModelState {
   const sorted = [...allPosts].sort((a, b) => a.postDate.localeCompare(b.postDate));
   const minWeek = Math.min(...sorted.map((p) => p.weekIndex));
-  const maxWeek = Math.max(...sorted.map((p) => p.weekIndex));
 
   let trainPostsList: PostRecord[];
   let calPostsList: PostRecord[];
@@ -1014,7 +999,7 @@ function computePlanBacktest(
     honestNote:
       viewsGainPct >= 0
         ? `On this ₹${(budgetInr / 100000).toFixed(0)}L budget, Spend It Right funds ${sirPosts} targeted clear posts (₹${sirSpend.toLocaleString('en-IN')}) vs ${mfPosts} mega-creator posts (₹${mfSpend.toLocaleString('en-IN')}) — volume & lower CPM drive the realized view gap. INR fee cards are simulated from Dexfluence tier medians.`
-        : `On this ₹${(budgetInr / 100000).toFixed(0)}L cap, Spend It Right deployed ₹${sirSpend.toLocaleString('en-IN')} across ${sirPosts} clear posts (${sirCpm > 0 ? `₹${sirCpm.toLocaleString('en-IN')} CPM` : '—'}) because fewer clear creators appeared in the unseen test window, while Most-Followed spent ₹${mfSpend.toLocaleString('en-IN')} (${mfCpm > 0 ? `₹${mfCpm.toLocaleString('en-IN')} CPM` : '—'}). Per rupee spent, Spend It Right stayed more efficient.`,
+        : `On this ₹${(budgetInr / 100000).toFixed(0)}L cap, Spend It Right deployed ₹${sirSpend.toLocaleString('en-IN')} across ${sirPosts} clear posts (${sirCpm > 0 ? `₹${sirCpm.toLocaleString('en-IN')} CPM` : '—'}) because fewer clear creators appeared in the unseen test window, while Most-Followed spent ₹${mfSpend.toLocaleString('en-IN')} (${mfCpm > 0 ? `₹${mfCpm.toLocaleString('en-IN')} CPM` : '—'}). ${sirCpm <= mfCpm ? 'Per rupee spent, Spend It Right stayed more efficient.' : 'On this window, Most-Followed achieved lower CPM.'}`,
   };
 }
 
@@ -1518,10 +1503,6 @@ export function trainFromCustomCsvBatch(
   return getEngineSnapshot();
 }
 
-export function trainFromCustomCsv(csvText: string, fileName: string): EngineSnapshot {
-  return trainFromCustomCsvBatch([{ fileName, csvText }], 'replace');
-}
-
 // ---------- Deterministic Commerce Fit, Verification Brief & Rollout Helpers ----------
 function buildShoppableFit(format: ContentFormat, topicId: TopicId): string {
   const topicReuse: Partial<Record<TopicId, string>> = {
@@ -1601,8 +1582,24 @@ function buildRolloutPhases(
   totals: { allocatedInr: number; reserveInr: number; viewsLow: number; totalPosts: number }
 ): RolloutPhase[] {
   const perPostFloorK = Math.max(10, Math.round((totals.viewsLow / Math.max(1, totals.totalPosts)) / 1000));
-  const pilotLines = selected.filter((s) => s.auditStatus !== 'clear' || s.certaintyLabel === 'Low');
-  const coreLines = selected.filter((s) => !pilotLines.includes(s));
+  let pilotLines = selected.filter((s) => s.auditStatus !== 'clear' || s.certaintyLabel === 'Low');
+  let coreLines = selected.filter((s) => !pilotLines.includes(s));
+
+  // When every creator carries wide uncertainty (common on real public YouTube uploads),
+  // split into two genuine waves (clear creators held for Week 2, verify/pilot capped in Week 1)
+  // so Week 1's kill-switch gate always protects roughly half the campaign spend.
+  if (coreLines.length === 0 && selected.length >= 3) {
+    const clearLines = selected.filter((s) => s.auditStatus === 'clear');
+    const flaggedLines = selected.filter((s) => s.auditStatus !== 'clear');
+    if (clearLines.length >= 2 && flaggedLines.length >= 1) {
+      pilotLines = flaggedLines;
+      coreLines = clearLines;
+    } else {
+      const half = Math.ceil(selected.length / 2);
+      pilotLines = selected.slice(0, half);
+      coreLines = selected.slice(half);
+    }
+  }
 
   const w1Creators: string[] = [];
   let w1Spend = 0;
@@ -1614,7 +1611,7 @@ function buildRolloutPhases(
     w1Spend += s.unitFeeInr;
     w1Posts += 1;
   }
-  const anchorSeed = coreLines.slice(0, Math.max(1, Math.min(2, coreLines.length)));
+  const anchorSeed = coreLines.length >= 3 ? coreLines.slice(0, 1) : coreLines.length === 2 ? [] : coreLines.slice(0, 1);
   for (const s of anchorSeed) {
     if (!w1Creators.includes(s.creatorLabel)) {
       w1Creators.push(s.creatorLabel);
@@ -2151,7 +2148,7 @@ export function buildCampaignPlan(
   const topSkippedMacro = skipped.find((s) => s.followersSnapshot >= 500000);
   const tradeoffsGivenUp: string[] = [
     topSkippedMacro
-      ? `Single-post celebrity/macro reach: skipped ${topSkippedMacro.creatorLabel} (${Math.round(topSkippedMacro.followersSnapshot / 1000)}K followers) to buy more targeted tutorial impressions at lower cost per 1K views.`
+      ? `Single-post celebrity/macro reach: skipped ${topSkippedMacro.creatorLabel} (${topSkippedMacro.followersSnapshot >= 1_000_000 ? `${(topSkippedMacro.followersSnapshot / 1_000_000).toFixed(1)}M` : `${Math.round(topSkippedMacro.followersSnapshot / 1000)}K`} followers) to buy more targeted tutorial impressions at lower cost per 1K views.`
       : 'Concentrated mega-creator reach in favor of diversified mid-tier and rising voices.',
     remainingBudget > 0
       ? `₹${remainingBudget.toLocaleString('en-IN')} kept unallocated as a buffer because no remaining creator matched both cost efficiency and audit checks below that price.`
@@ -2670,10 +2667,14 @@ export function answerFollowupFallback(
   // Generic helpful summary grounded in active plan numbers
   const bt = state.validation.backtest;
   const mult = bt.mostFollowed.realizedViews > 0 ? (bt.spendItRight.realizedViews / bt.mostFollowed.realizedViews).toFixed(1) : '1.0';
+  const backtestSentence =
+    bt.viewsGainPct >= 0
+      ? `On the historical ₹10L backtest, this approach reached ${mult}× as many views as buying only mega-creators (${Math.round(bt.spendItRight.realizedViews / 1000)}K vs ${Math.round(bt.mostFollowed.realizedViews / 1000)}K).`
+      : `On the historical ₹10L backtest, this approach delivered ${bt.cpmReductionPct >= 0 ? `${bt.cpmReductionPct}% lower` : `${Math.abs(bt.cpmReductionPct)}% higher`} CPM (₹${bt.spendItRight.costPer1kViews.toLocaleString('en-IN')} vs ₹${bt.mostFollowed.costPer1kViews.toLocaleString('en-IN')}) across clear posts (${Math.round(bt.spendItRight.realizedViews / 1000)}K vs ${Math.round(bt.mostFollowed.realizedViews / 1000)}K views).`;
   return {
     shouldReplan: false,
     updatedIntentPatch: {},
-    replyText: `Active plan (${currentPlan.intent.riskTolerance}): ₹${currentPlan.totals.allocatedInr.toLocaleString('en-IN')} across ${currentPlan.totals.creatorCount} creators (${currentPlan.totals.totalPosts} posts), reserve ₹${currentPlan.totals.reserveInr.toLocaleString('en-IN')}, expected ${Math.round(currentPlan.totals.viewsLow / 1000)}K–${Math.round(currentPlan.totals.viewsHigh / 1000)}K views. On the historical ₹10L backtest, this approach reached ${mult}× as many views as buying only mega-creators (${Math.round(bt.spendItRight.realizedViews / 1000)}K vs ${Math.round(bt.mostFollowed.realizedViews / 1000)}K). Try "Swap Creator 01 for Creator 04", "Cut budget by 20%", "Compare postures", or "What are the rising topics?".`,
+    replyText: `Active plan (${currentPlan.intent.riskTolerance}): ₹${currentPlan.totals.allocatedInr.toLocaleString('en-IN')} across ${currentPlan.totals.creatorCount} creators (${currentPlan.totals.totalPosts} posts), reserve ₹${currentPlan.totals.reserveInr.toLocaleString('en-IN')}, expected ${Math.round(currentPlan.totals.viewsLow / 1000)}K–${Math.round(currentPlan.totals.viewsHigh / 1000)}K views. ${backtestSentence} Try "Swap Creator 01 for Creator 04", "Cut budget by 20%", "Compare postures", or "What are the rising topics?".`,
     referencedCreatorIds: [],
   };
 }

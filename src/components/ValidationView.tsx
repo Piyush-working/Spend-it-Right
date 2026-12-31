@@ -510,8 +510,13 @@ export function ValidationView({ snapshot, onSnapshotUpdated }: ValidationViewPr
           <p className="text-sm text-[#111827]">
             Net result:{' '}
             <span className="font-mono font-medium text-[#0F5132] tabular-nums">
-              {viewMultiple}× more views ({formatViews(bt.spendItRight.realizedViews)} vs{' '}
-              {formatViews(bt.mostFollowed.realizedViews)}, {formatSignedPct(bt.viewsGainPct)}) · {bt.cpmReductionPct}% lower CPM
+              {bt.viewsGainPct >= 0
+                ? `${viewMultiple}× more views (${formatViews(bt.spendItRight.realizedViews)} vs ${formatViews(bt.mostFollowed.realizedViews)}, ${formatSignedPct(bt.viewsGainPct)})`
+                : `${formatViews(bt.spendItRight.realizedViews)} vs ${formatViews(bt.mostFollowed.realizedViews)} views (${formatSignedPct(bt.viewsGainPct)})`}
+              {' · '}
+              {bt.cpmReductionPct >= 0
+                ? `${bt.cpmReductionPct}% lower CPM`
+                : `${Math.abs(bt.cpmReductionPct)}% higher CPM`}
             </span>
           </p>
           <p className="mt-1 text-[#6B7280]">{bt.honestNote}</p>

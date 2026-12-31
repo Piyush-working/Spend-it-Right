@@ -130,9 +130,9 @@ export function ReportView({ snapshot, plan }: ReportViewProps) {
             </p>
           </div>
           <div>
-            <p className="text-xs text-[#6B7280]">Cost per 1K views saved</p>
+            <p className="text-xs text-[#6B7280]">{bt.cpmReductionPct >= 0 ? 'Cost per 1K views saved' : 'CPM vs most-followed'}</p>
             <p className="mt-1 font-mono text-2xl font-medium tabular-nums text-[#111827]">
-              {bt.cpmReductionPct}%
+              {bt.cpmReductionPct >= 0 ? `${bt.cpmReductionPct}%` : `+${Math.abs(bt.cpmReductionPct)}%`}
             </p>
             <p className="mt-1 text-xs text-[#4B5563]">
               {formatInr(bt.spendItRight.costPer1kViews)} vs {formatInr(bt.mostFollowed.costPer1kViews)} CPM

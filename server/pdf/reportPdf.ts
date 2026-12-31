@@ -109,8 +109,8 @@ export function buildReportPdfBuffer(snapshot: EngineSnapshot, plan?: CampaignPl
         accent: '#111827',
       },
       {
-        label: 'Cost Per 1K Views Saved',
-        value: `${bt.cpmReductionPct}%`,
+        label: bt.cpmReductionPct >= 0 ? 'Cost Per 1K Views Saved' : 'CPM vs Most-Followed',
+        value: bt.cpmReductionPct >= 0 ? `${bt.cpmReductionPct}%` : `+${Math.abs(bt.cpmReductionPct)}%`,
         sub: `${inr(bt.spendItRight.costPer1kViews)} vs ${inr(bt.mostFollowed.costPer1kViews)} CPM`,
         accent: '#111827',
       },
